@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Pixel Flow</title>
+<title>Pixel Flows</title>
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
 <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
 <style>
@@ -39,9 +39,11 @@ canvas{
 </style>
 </head>
 <body>
-<canvas id="c" width="360" height="560" aria-label="Pixel Flow"></canvas>
+<canvas id="c" width="360" height="560" aria-label="Pixel Flows"></canvas>
 <script>
 let rewardAdAvailable = true;
+let vkUserId = 'local_user';
+let unl = 0; // Максимальный пройденный/доступный уровень
 
 function checkRewardAd() {
   if (typeof vkBridge === 'undefined') return;
@@ -55,6 +57,62 @@ function checkRewardAd() {
     });
 }
 
+function loadCloudProgress() {
+  if (typeof vkBridge === 'undefined') {
+    try {
+      const saved = localStorage.getItem('pixel_flows_unl');
+      if (saved !== null) unl = Math.min(LEVELS.length - 1, parseInt(saved, 10) || 0);
+    } catch (e) {}
+    return;
+  }
+  vkBridge.send('VKWebAppGetUserInfo', {})
+    .then((data) => {
+      if (data && data.id) {
+        vkUserId = String(data.id);
+      }
+      return vkBridge.send('VKWebAppStorageGet', { keys: ['pixel_flows_unl_' + vkUserId] });
+    })
+    .then((data) => {
+      if (data && data.keys) {
+        for (const item of data.keys) {
+          if (item.key === 'pixel_flows_unl_' + vkUserId && item.value) {
+            const val = parseInt(item.value, 10);
+            if (!isNaN(val)) {
+              unl = Math.max(unl, Math.min(LEVELS.length - 1, val));
+            }
+          }
+        }
+      }
+    })
+    .catch((err) => {
+      console.warn('Load storage fallback:', err);
+      try {
+        const saved = localStorage.getItem('pixel_flows_unl');
+        if (saved !== null) unl = Math.min(LEVELS.length - 1, parseInt(saved, 10) || 0);
+      } catch (e) {}
+    });
+}
+
+function saveCloudProgress() {
+  const nextUnl = Math.min(LEVELS.length - 1, Math.max(unl, lvl + 1));
+  if (nextUnl > unl) {
+    unl = nextUnl;
+  }
+  
+  try {
+    localStorage.setItem('pixel_flows_unl', String(unl));
+  } catch (e) {}
+
+  if (typeof vkBridge !== 'undefined') {
+    vkBridge.send('VKWebAppStorageSet', {
+      key: 'pixel_flows_unl_' + vkUserId,
+      value: String(unl)
+    }).catch((err) => {
+      console.warn('Save storage error:', err);
+    });
+  }
+}
+
 if (typeof vkBridge !== 'undefined') {
   vkBridge.subscribe((e) => {
     if (!e.detail) return;
@@ -63,11 +121,20 @@ if (typeof vkBridge !== 'undefined') {
     .then((data) => {
       if (data.result) {
         checkRewardAd();
+        loadCloudProgress();
+        vkBridge.send('VKWebAppShowBannerAd', {
+          banner_location: 'bottom'
+        }).catch((err) => {
+          console.warn('VK Banner Ad error:', err);
+        });
       }
     })
     .catch((error) => {
       console.warn('VK Bridge init fallback:', error);
+      loadCloudProgress();
     });
+} else {
+  loadCloudProgress();
 }
 
 const cv=document.getElementById('c'),x=cv.getContext('2d');
@@ -96,7 +163,191 @@ const PAL={
   U:['#4361ff','#8fa2ff','#1428a3']
 };
 
-// Набор разнообразных пиксель-артов 16x16
+// Полноэкранные картины 16x16 на всё поле (256 пикселей без пустых краёв)
+const FULL_ARTS=[
+  {n:'Дискета',a:[
+    "LLLLLLLLLLLLLLLL",
+    "LKKKKKKKKKKKKKKL",
+    "LKUUKWWWWWWWKUKL",
+    "LKUUKWKKWWWWKUKL",
+    "LKUUKWKKWWWWKUKL",
+    "LKUUKWKKWWWWKUKL",
+    "LKUUKWWWWWWWKUKL",
+    "LKUUUKKKKKKKUUKL",
+    "LKUUUUUUUUUUUUKL",
+    "LKKBBBBBBBBBBKKL",
+    "LKKBWWWWWWWWBKKL",
+    "LKKBBBBBBBBBBKKL",
+    "LKKBWWWWWWWWBKKL",
+    "LKKBBBBBBBBBBKKL",
+    "LKKKKKKKKKKKKKKL",
+    "LLLLLLLLLLLLLLLL"
+  ]},
+  {n:'Неоновый Лис',a:[
+    "PPPPPPPPPPPPPPPP",
+    "PPKKPPPPPPPPKKPP",
+    "PKPPKPPPPPPKPPKP",
+    "PKPPPKKKKKKPPPKP",
+    "PKPPPPPPPPPPPPKP",
+    "PKPPKKPPPPKKPPKP",
+    "PKWWWWPPPPWWWWKP",
+    "PPKWWWWOOOWWWKPP",
+    "PPPKUUUWWUUUKPPP",
+    "PPKUUUUWWUUUUKPP",
+    "PPKUUUUUUUUKKKPP",
+    "PPKUUUUUUUKWWWKp".toUpperCase(),
+    "PPKUUUUUUKWWWWKP",
+    "PPKUUUUKKWWWWKPP",
+    "PPKKKKKWWWWKKPPP",
+    "PPPPPPPPPPPPPPPP"
+  ]},
+  {n:'Домик в лесу',a:[
+    "GGGLLLLLLLLLYYLL",
+    "BGGLLLLLLLLYYYYL",
+    "BBGLLLLLLLLLYYLL",
+    "BGGLLLLRRLLLLLLL",
+    "BBGLLLRRRRLLLLLL",
+    "BGGLRRRRRRRRLLLL",
+    "BBRRRRRRRRRRRRLL",
+    "BBRBBBBBBBBBBLLL",
+    "BBRBWWBBBBWWBLLL",
+    "BBRBWWBBBBWWBLLL",
+    "BBRBBBBBBBBBLLLL",
+    "BBRBBBBOOBBBLLLL",
+    "BBRBBBBOOBBBGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG"
+  ]},
+  {n:'Король на троне',a:[
+    "KKKKKKKKKKKKKKKK",
+    "KUUUUUYYYYUUUUUK",
+    "KUUUUYYYYYYUUUUK",
+    "KUUUUYYYYYYUUUUK",
+    "KUUUUUKKKKUUUUUK",
+    "KUUURRKKKKRRUUUK",
+    "KUURRRUUUUURRRUK",
+    "KURRRUUUUUUURRRK",
+    "KURRYYYYYYYYRRUK",
+    "KURRYYYYYYYYRRUK",
+    "KUUUYYYYYYYYUUUK",
+    "KUUUYYYYYYYYUUUK",
+    "KUUUYYYYYYYYUUUK",
+    "KPPPPPPPPPPPPPPK",
+    "KPPPPPPPPPPPPPPK",
+    "KKKKKKKKKKKKKKKK"
+  ]},
+  {n:'Маяк у моря',a:[
+    "LLLLLLLLLLWWWLLL",
+    "LLLLWWLLLLLLLLLL",
+    "LLLLLLLLYYYYLLLL",
+    "LLLLLLLYYYYYYLLL",
+    "LLLLLLLLRRRRLLLL",
+    "LLLLLLLLWWWWLLLL",
+    "LLLLLLLLRRRRLLLL",
+    "LLLLLLLLWWWWLLLL",
+    "LLLLLLLRRRRRRLLL",
+    "LLLLLLWWWWWWWWLL",
+    "GGGGGGGGGGGGGGGG",
+    "UUUUUUUUUUUUUUUU",
+    "UULLUUUUUULLUUUU",
+    "UUUUUULLUUUUUUUU",
+    "UULLUUUUUUUUULLU",
+    "UUUUUUUUUUUUUUUU"
+  ]},
+  {n:'Замок в горах',a:[
+    "LLLLLLLLLLLLLLWW",
+    "LLLLLLLLLLLLLWWW",
+    "LLKKLLLLLLLLLLLL",
+    "LKKKKLLLLLLKKLLL",
+    "KKKKKKLLLLKKKKLL",
+    "KKKKKKKLLKKKKKKL",
+    "KKRRRRKKKKRRRRKK",
+    "KKRRRRKKKKRRRRKK",
+    "KKWWWWWWWWWWWWKK",
+    "KKWWWWWWWWWWWWKK",
+    "KKWWWWKKKKWWWWKK",
+    "KKWWWWKKKKWWWWKK",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG"
+  ]},
+  {n:'Космос и планета',a:[
+    "KKKKKKKKKKKKKKKK",
+    "KWKKKKKKKKKKKKKK",
+    "KKKKKKKLLLLKKKKK",
+    "KKKKKLLLLLLLLKKK",
+    "KKKKLLLLUULLLLKK",
+    "KKLLLLLUUUULLLLK",
+    "KLLLLLLLLLLLLLLK",
+    "KYYYYYYYYYYYYYYK",
+    "KLLLLLLLLLLLLLLK",
+    "KKLLLLLLLLLLLLKK",
+    "KKKKLLLLLLLLKKKK",
+    "KKKKKKLLLLKKKKKK",
+    "KKKKKKKKKKKKKWKK",
+    "KKWKKKKKKKKKKKKK",
+    "KKKKKKKKKKKRKKKK",
+    "KKKKKKKKKKKKKKKK"
+  ]},
+  {n:'Аквариум',a:[
+    "LLLLLLLLLLLLLLLL",
+    "LLGLLLLLLLLLLGLL",
+    "LLGLLLLLLLLLLGLL",
+    "LLGLLLOOOOLLLGLL",
+    "LLGLLOOOOOOLLGLL",
+    "LLGLLKOOOOOLLGLL",
+    "LLGLLOOOOOOLLGLL",
+    "LLGLLLOOOOLLLGLL",
+    "LLGLLLLLLLLLLGLL",
+    "LLGLLLLPPPLLLGLL",
+    "LLGLLLPPPPPLLGLL",
+    "LLGLLLPKPPPLLGLL",
+    "LLGLLLPPPPPLLGLL",
+    "YYYYYYYYYYYYYYYY",
+    "YYYYYYYYYYYYYYYY",
+    "YYYYYYYYYYYYYYYY"
+  ]},
+  {n:'Сундук сокровищ',a:[
+    "UUUUUUUUUUUUUUUU",
+    "UUUUUUUUUUUUUUUU",
+    "UUKKKKKKKKKKKKUU",
+    "UKBBBBBBBBBBBBKU",
+    "UKBYYYYYYYYYYBKU",
+    "UKBBBBBBBBBBBBKU",
+    "UKKKKKKYYKKKKKKU",
+    "UKBBBBKYYKBBBBKU",
+    "UKBBBBKKKKBBBBKU",
+    "UKBBBBBBBBBBBBKU",
+    "UKBBBBBBBBBBBBKU",
+    "UUKKKKKKKKKKKKUU",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG"
+  ]},
+  {n:'Сакура и закат',a:[
+    "OOOOOOOOOOOOOOOO",
+    "OOOOOOOOOOOOOOOO",
+    "RRRRRRRRRRRRRRRR",
+    "RRRRRYYYYYYRRRRR",
+    "RRRRYYYYYYYYRRRR",
+    "PPPPYYYYYYYYPPPP",
+    "PPPPPPYYYYPPPPPP",
+    "PPPPPPPPPPPPPPPP",
+    "PPPPPBBBBPPPPPPU",
+    "UUUUUUBBUUUUUUUU",
+    "UUUUUUBBUUUUUUUU",
+    "UUUUUUBBUUUUUUUU",
+    "UUUUUUBBUUUUUUUU",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG",
+    "GGGGGGGGGGGGGGGG"
+  ]}
+];
+
+// Набор разнообразных фигурных пиксель-артов 16x16
 const ARTS=[
   {n:'Снеговик',a:["................","......KKKK......","......BBBB......",".....KKKKKK.....","......WWWW......",".....WKWWKW.....",".....WWOOWW.....","......GGGG......",".....WWKWWW.....","..K.WWWKWWW.K...","...WWWWWWWWWW...","...WWWWKWWWWW...","....WWWWWWWW....",".....WWWWWW.....",".UUUUUUUUUUUUUU.","................"]},
   {n:'Гриб',a:["................",".....UUUUUU.....","...UULLLLLLUU...","..ULLLWWLLLLLU..",".ULLLWWWLLLWWLU.",".ULLLLWWLLLWWLU.","ULLWWLLLLLLLLLLU","ULWWWLLLLLLWWLLU","ULLWWLLLLLLWWLLU",".UUUUUUUUUUUUUU.","....UWWWWWWU....","....UWKWWKWU....","....UWWWWWWU....",".....UWWWWU.....","......UUUU......","................"]},
@@ -117,7 +368,17 @@ const ARTS=[
   {n:'Рыбка',a:["................","......OOOO......","....OOOOOOOO....","..OOOOOOOOOOOO.O",".OOWWOOOOOOOOOOO","OOWKKOOOOOOOOOOO","OOOOOOOOOOOOOOOO",".OOOOOOOOOOOO.OO","...OOOOOOOOO...O",".....OOOOOO.....","................","................","................","................","................","................"]},
   {n:'Яблоко',a:[".......BB.......",".......BBGGG....","......BBGGGG....","...RRRR..RRRR...",".RRRRRRRRRRRRRR.","RRPPRRRRRRRRRRRR","RRPRRRRRRRRRRRRR","RRRRRRRRRRRRRRRR","RRRRRRRRRRRRRRRR","RRRRRRRRRRRRRRRR",".RRRRRRRRRRRRRR.","..RRRRRRRRRRRR..","...RRRRRRRRRR...","....RRRR.RRR....","................","................"]},
   {n:'Утка',a:[".....YYYY.......","....YYYYYY......","...YYKYYYY......","OOYYYYYYYY......",".OYYYYYYY.......","...YYYYYYYYYYY..","..YYYYYYYYYYYYY.",".YYYYYYYYYYYYYY.",".YYYYYYYYYYYYYY.","..YYYYYYYYYYYY..","...YYYYYYYYYY...",".....OO..OO.....","....OOO..OOO....","................","................","................"]},
-  {n:'Кактус',a:["......GGGG......",".....GGGGGG.....","..GG.GGGGGG.....",".GGGGGGGGGG.GG..",".GGGGGGGGGGGGGG.",".GGGGGGGGGGGGGG.","..GGGGGGGGGGGG..",".....GGGGGG.....",".....GGGGGG.....",".....GGGGGG.....","...BBBBBBBBBB...","...BBBBBBBBBB...","....BBBBBBBB....","....BBBBBBBB....","................","................"]}
+  {n:'Кактус',a:["......GGGG......",".....GGGGGG.....","..GG.GGGGGG.....",".GGGGGGGGGG.GG..",".GGGGGGGGGGGGGG.",".GGGGGGGGGGGGGG.","..GGGGGGGGGGGG..",".....GGGGGG.....",".....GGGGGG.....",".....GGGGGG.....","...BBBBBBBBBB...","...BBBBBBBBBB...","....BBBBBBBB....","....BBBBBBBB....","................","................"]},
+  {n:'Алмаз',a:["....LLLLLLLL....","..LLLLWWWWLLLL..",".LLLWWWWWWWWLLL.","LLLLWWWWWWWWLLLL","LLLLLLLLLLLLLLLL",".LLLLLLLLLLLLLL.","..LLLLLLLLLLLL..","...LLLLLLLLLL...","....LLLLLLLL....",".....LLLLLL.....","......LLLL......",".......LL.......","................","................","................","................"]},
+  {n:'Пингвин',a:[".....KKKKKK.....","....KKKKKKKK....","...KKWWKKWWKK...","...KKWKKKKWKK...","...KKKKOOOKKK...","..KKKKKOOOKKKK..","..KKKWWWWWWKKK..",".KKKKWWWWWWKKKK.",".KKKKWWWWWWKKKK.","..KKKWWWWWWKKK..","...KKKWWWWKKK...","....KKKKKKKK....","...OOO....OOO...","..OOOO....OOOO..","................","................"]},
+  {n:'Пончик',a:["....BBBBBBBB....","..BBBBPPPPBBBB..",".BBBPPPPPPPPBBB.","BBBPPPPPPPPPPBBB","BBPPPPWWWWPPPPBB","BBPPPWW..WWPPPBB","BBPPPP....PPPPBB","BBPPPPPPPPPPPPBB","BBBPPPPPPPPPPBBB",".BBBPPPPPPPPBBB.","..BBBBPPPPBBBB..","....BBBBBBBB....","................","................","................","................"]},
+  {n:'Осьминог',a:["....PPPPPPPP....","..PPPPPPPPPPPP..",".PPPPPPPPPPPPPP.","PPPPPPPPPPPPPPPP","PPPPKKPPPPKKPPPP","PPPPKKPPPPKKPPPP","PPPPPPPPPPPPPPPP",".PPPPPPPPPPPPPP.",".PP.PP.PP.PP.PP.","PP..PP.PP.PP..PP","P...PP....PP...P","................","................","................","................","................"]},
+  {n:'Часы',a:["....YYYYYYYY....","..YYYYWWWWYYYY..",".YYYWWWWWWWWYYY.","YYYWWWWKWWWWWYYY","YYYWWWWKWWWWWYYY","YYYWWWWKKKWWWYYY","YYYWWWWWWWWWWYYY",".YYYWWWWWWWWYYY.","..YYYYWWWWYYYY..","....YYYYYYYY....","................","................","................","................","................","................"]},
+  {n:'Лягушка',a:["..GGG......GGG..",".GWWWG....GWWWG.",".GWKWG....GWKWG.","..GGGGGGGGGGGG..",".GGGGGGGGGGGGGG.","GGGGGGGGGGGGGGGG","GGGGKGGGGGGKGGGG","GGGGGGGGGGGGGGGG",".GGGGLLLLLLGGGG.","..GGGGGGGGGGGG..","...GGG....GGG...","..GGGG....GGGG..","................","................","................","................"]},
+  {n:'Гитара',a:["..........OO....",".........OOOO...","........OOOO....",".......OO.......","......OO........",".....OOOO.......","....OOOOOO......","...OOOKKOOO.....","..OOOOOOORRO....","..OOOOOOOOOO....","...OOOOOOOO.....","....OOOOOO......","................","................","................","................"]},
+  {n:'Фламинго',a:["......PPPP......",".....PPPPPP.....","....PPPPKPPP....","...OOOPPPPPP....","..OOOO..PPPP....","........PPPP....",".......PPPPP....","......PPPPPP....",".....PPPPPPP....","......PPPPP.....",".......PP.......",".......PP.......",".......PP.......","......PPP.......","................","................"]},
+  {n:'Робот',a:[".......RR.......",".......RR.......","...LLLLLLLLLL...","..LLLLLLLLLLLL..","..LLYYLLLLYYLL..","..LLYYLLLLYYLL..","..LLLLLLLLLLLL..","..LLLLKKKKLLLL..","...LLLLLLLLLL...",".....LLLLLL.....","..LLLLLLLLLLLL..",".LL.LLLLLLLL.LL.",".LL.LLLLLLLL.LL.","....LLL..LLL....","...LLLL..LLLL...","................"]},
+  {n:'Торт',a:[".......YY.......",".......OO.......",".......WW.......","....PPPPPPPP....","...PPPPPPPPPP...","...WWWWWWWWWW...","..LLLLLLLLLLLL..","..LLLLLLLLLLLL..","..WWWWWWWWWWWW..",".RRRRRRRRRRRRRR.",".RRRRRRRRRRRRRR.",".BBBBBBBBBBBBBB.","................","................","................","................"]}
 ];
 
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
@@ -130,6 +391,7 @@ function genProceduralLevel(idx){
   for(let k=pool.length-1;k>0;k--){const j=R()*(k+1)|0;[pool[k],pool[j]]=[pool[j],pool[k]];}
   const pc=pool.slice(0,nc);
   const mode=idx%10;
+  const isFullCanvas=(idx%3===0);
   const nz=[];for(let q=0;q<128;q++)nz.push(R()*nc|0);
   const a=[];
   for(let r=0;r<16;r++){
@@ -176,26 +438,38 @@ function genProceduralLevel(idx){
         inside=s1||s2||s3;
         colIdx=(s1?0:0)+(s2?1:0)+(s3?2:0)+nz[r*8+Math.min(c,15-c)];
       }
-      row+=inside?pc[Math.abs(colIdx)%nc]:'.';
+      if(inside){
+        row+=pc[Math.abs(colIdx)%nc];
+      }else if(isFullCanvas){
+        row+=pc[nc-1];
+      }else{
+        row+='.';
+      }
     }
     a.push(row);
   }
-  return {n:SIL_NAMES[mode],a};
+  return {n:(isFullCanvas?'Картина: ':'')+SIL_NAMES[mode],a};
 }
 
 const LEVELS=[];
-for(let i=0;i<50;i++){
-  if(i%2===0&&i/2<ARTS.length){
-    LEVELS.push(ARTS[i/2]);
-  }else if(i<ARTS.length){
-    LEVELS.push(ARTS[i]);
+let fullIdx=0,artIdx=0;
+for(let i=0;i<90;i++){
+  if(i%3===0&&fullIdx<FULL_ARTS.length){
+    LEVELS.push(FULL_ARTS[fullIdx++]);
+  }else if(artIdx<ARTS.length){
+    LEVELS.push(ARTS[artIdx++]);
+  }else if(fullIdx<FULL_ARTS.length){
+    LEVELS.push(FULL_ARTS[fullIdx++]);
   }else{
     LEVELS.push(genProceduralLevel(i));
   }
 }
 
-let unl=LEVELS.length-1,lvl=0,scene='menu',cam=0;
-function saveProg(){unl=LEVELS.length-1;}
+let lvl=0,scene='menu',cam=0;
+
+function saveProg(){
+  saveCloudProgress();
+}
 
 let AC=null,muted=false,combo=0,lastHit=0,shake=0,pops=[],rings=[];
 function snd(f,d,type,vol,slide){
@@ -280,12 +554,16 @@ function showRewardedAd(){
 
 function init(){
   grid=LEVELS[lvl].a.map(r=>[...r].map(ch=>ch==='.'?null:ch));
-  const R2=rng(lvl*31+5);const cnt={};grid.flat().forEach(c=>c&&(cnt[c]=(cnt[c]||0)+1));
+  const R2=rng(lvl*31+5);const cnt={};
+  const totalPixels=grid.flat().filter(Boolean).length;
+  grid.flat().forEach(c=>c&&(cnt[c]=(cnt[c]||0)+1));
   const list=[];
+  const isDense=totalPixels>=200;
   for(const c in cnt){
     let n=cnt[c];
     while(n>0){
-      const a=Math.min(n,lvl<4?(lvl<2?20:10):Math.max(4,Math.round((20-(lvl-4)*.3)*(.6+.8*R2()))));
+      const clipSize=isDense?(n>=20?20:Math.max(8,Math.min(n,15))):(lvl<4?(lvl<2?20:10):Math.max(5,Math.round((20-(lvl-4)*.25)*(.65+.7*R2()))));
+      const a=Math.min(n,clipSize);
       list.push({c,ammo:a,full:a,recoil:0});n-=a;
     }
   }
@@ -293,7 +571,7 @@ function init(){
   queue=[[],[],[]];list.forEach((s,i)=>queue[i%3].push(s));
   belt=[];
   bench=extraSlotUnlocked?[null,null,null,null,null,null]:[null,null,null,null,null];
-  parts=[];rings=[];state='play';left=grid.flat().filter(Boolean).length;
+  parts=[];rings=[];state='play';left=totalPixels;
 }
 
 function pos(t){
@@ -449,7 +727,7 @@ function draw(){
   if(shake>0)x.translate(Math.round((Math.random()-.5)*shake),Math.round((Math.random()-.5)*shake));
   drawBackdrop(T);
 
-  label('Pixel Flow',180,15,18,'#fff066');
+  label('Pixel Flows',180,15,18,'#fff066');
   x.font="800 12px 'Baloo 2','Trebuchet MS',sans-serif";
   x.textAlign='right';x.fillStyle='#e4dcff';x.fillText('Осталось: '+left,322,15);
   x.textAlign='left';x.fillText('‹ Ур.'+(lvl+1)+' '+LEVELS[lvl].n,10,15);
@@ -617,31 +895,41 @@ function drawSettings(){
 }
 
 const TOT=LEVELS.length,SY=i=>300-(i-cam)*100;
-function node(cx,cy,n,sel){
+function node(cx,cy,n,sel,locked){
   const r=sel?38:33;
   if(sel){
     x.strokeStyle='#fff066';x.lineWidth=4;
     x.beginPath();x.arc(cx,cy,r+6,0,7);x.stroke();
   }
   x.fillStyle='#100738';x.beginPath();x.arc(cx,cy+4,r+2,0,7);x.fill();
-  glossyRich(cx-r,cy-r,r*2,r*2,r,sel?'L':'U');
-  label(n,cx,cy+1,sel?32:27,'#fff');
+  
+  const palKey = locked ? 'K' : (sel ? 'L' : 'U');
+  glossyRich(cx-r,cy-r,r*2,r*2,r,palKey);
+  
+  if(locked){
+    x.fillStyle='#fff';
+    x.font='18px sans-serif';
+    x.textAlign='center';x.textBaseline='middle';
+    x.fillText('🔒',cx,cy+1);
+  }else{
+    label(n,cx,cy+1,sel?32:27,'#fff');
+  }
 }
 
 function drawMenu(){
   const T=performance.now()/1000;cam+=(lvl-cam)*.14;
   x.clearRect(0,0,360,560);
   drawBackdrop(T);
-  label('Pixel Flow',180,22,28,'#fff066');
+  label('Pixel Flows',180,22,28,'#fff066');
   x.font='17px sans-serif';x.textAlign='center';x.fillText('⚙️',344,18);
   x.save();x.beginPath();x.rect(0,44,360,404);x.clip();
   for(let i=0;i<TOT-1;i++){
     rr(174,SY(i+1),12,100,4,'#12083b');
-    rr(176,SY(i+1),8,100,3,'#5ce1ff');
+    rr(176,SY(i+1),8,100,3,i<unl?'#5ce1ff':'#454070');
   }
   for(let i=0;i<TOT;i++){
     const y=SY(i);if(y<-50||y>500)continue;
-    node(180,y,i+1,i===lvl);
+    node(180,y,i+1,i===lvl,i>unl);
   }
   x.restore();
   label('Ур. '+(lvl+1)+': '+LEVELS[lvl].n,180,458,16,'#85e3ff');
@@ -652,11 +940,20 @@ function drawMenu(){
 }
 
 function menuTap(px,py){
-  if(px>60&&px<300&&py>474&&py<534){init();scene='game';snd(300,.18,'sine',.08,720);return;}
+  if(px>60&&px<300&&py>474&&py<534){
+    if(lvl<=unl){init();scene='game';snd(300,.18,'sine',.08,720);}
+    else{snd(130,.15,'square',.05);}
+    return;
+  }
   if(py<44||py>448)return;
   for(let i=0;i<TOT;i++){
     if(Math.hypot(px-180,py-SY(i))<40){
-      lvl=i;snd(520,.08,'triangle',.07);return;
+      if(i<=unl){
+        lvl=i;snd(520,.08,'triangle',.07);
+      }else{
+        snd(130,.15,'square',.05);
+      }
+      return;
     }
   }
 }

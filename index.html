@@ -632,7 +632,7 @@ function onHit(sh, r, c) {
 }
 
 const N = 16, CS = 14, GX = 68, GY = 72, G = N * CS, M = 22, LF = GX - M, RT = GX + G + M, TP = GY - M, BT = GY + G + M, LS = G + 2 * M, LEN = LS * 4;
-const SPEED = 155, FIRE = 0.07, MAXBELT = 5;
+const SPEED = 220, FIRE = 0.055, MAXBELT = 5;
 let grid, queue, belt, bench, parts, state, left, lastWinCoins = 0;
 let extraSlotUnlocked = false;
 let pendingAdAction = null;
@@ -892,6 +892,7 @@ function init() {
   bench = extraSlotUnlocked ? [null, null, null, null, null, null] : [null, null, null, null, null];
   parts = [];
   rings = [];
+  deb = [];
   state = 'play';
   left = totalPixels;
   lastWinCoins = 0;
@@ -940,9 +941,53 @@ function shoot(sh) {
   parts.push({ x: p.x, y: p.y, tx: GX + c * CS + CS / 2, ty: GY + r * CS + CS / 2, k: 0, c: PAL[sh.c] });
 }
 
+function hasTargetsForColor(colorCode) {
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      if (grid[r][c] === colorCode) return true;
+    }
+  }
+  return false;
+}
+
+function canHitColorOnRemainingTrack(sh) {
+  if (!hasTargetsForColor(sh.c)) return false;
+  const startSide = Math.floor(sh.t / LS) % 4;
+  for (let s = startSide; s < 4; s++) {
+    if (s === 0 || s === 2) {
+      for (let row = 0; row < N; row++) {
+        const yRow = GY + row * CS + CS * 0.5;
+        const tAtRow = s === 0 ? (BT - yRow) : (2 * LS + (yRow - TP));
+        if (tAtRow < sh.t - CS) continue;
+        const rngArr = s === 0 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
+        for (const cc of rngArr) {
+          if (grid[row][cc]) {
+            if (grid[row][cc] === sh.c) return true;
+            break;
+          }
+        }
+      }
+    } else {
+      for (let col = 0; col < N; col++) {
+        const xCol = GX + col * CS + CS * 0.5;
+        const tAtCol = s === 1 ? (LS + (xCol - LF)) : (3 * LS + (RT - xCol));
+        if (tAtCol < sh.t - CS) continue;
+        const rngArr = s === 1 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
+        for (const rr of rngArr) {
+          if (grid[rr][col]) {
+            if (grid[rr][col] === sh.c) return true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function update(dt) {
   parts.forEach(q => {
-    q.k += dt * 10;
+    q.k += dt * 11;
     if (q.k >= 1) burst(q.tx, q.ty, q.c);
   });
   parts = parts.filter(q => q.k < 1);
@@ -950,7 +995,9 @@ function update(dt) {
   if (state !== 'play') return;
 
   for (const sh of belt) {
-    sh.t += SPEED * dt;
+    const noTargets = sh.ammo <= 0 || !canHitColorOnRemainingTrack(sh);
+    const curSpeed = noTargets ? SPEED * 3.4 : SPEED;
+    sh.t += curSpeed * dt;
     sh.cd -= dt;
     if (sh.recoil > 0) sh.recoil = Math.max(0, sh.recoil - dt * 9);
     if (sh.cd <= 0 && sh.ammo > 0) shoot(sh);
@@ -1004,16 +1051,16 @@ function stepDeb(dt) {
   if (state === 'win' && Math.random() < .75) {
     const keys = Object.keys(PAL);
     const p = PAL[keys[Math.random() * keys.length | 0]];
-    deb.push({ x: Math.random() * viewW, y: -6, vx: (Math.random() - .5) * 55, vy: 45 + Math.random() * 75, l: 3, c: p[0], g: 35, s: 4.8, rot: Math.random() * 6 });
+    deb.push({ x: 8 + Math.random() * (BASE_W - 16), y: -6, vx: (Math.random() - .5) * 45, vy: 55 + Math.random() * 80, l: 2.6, c: p[0], g: 40, s: 4.8, rot: Math.random() * 6 });
   }
   deb.forEach(d => {
     d.vy += d.g * dt;
-    d.x += d.vx * dt;
+    d.x = Math.max(4, Math.min(BASE_W - 4, d.x + d.vx * dt));
     d.y += d.vy * dt;
     d.rot += dt * 6;
     d.l -= dt * (d.g > 100 ? 2.1 : .5);
   });
-  deb = deb.filter(d => d.l > 0 && d.y < viewH + 30);
+  deb = deb.filter(d => d.l > 0 && d.y < viewH - 4);
   rings.forEach(r => {
     r.r += (r.maxR - r.r) * dt * 11;
     r.l -= dt * 3.2;
@@ -1169,8 +1216,14 @@ function drawShooter(cx, cy, sh, dir, dim) {
 
 function draw() {
   const T = performance.now() / 1000;
-  x.clearRect(-40, -40, BASE_W + 80, viewH + 80);
   x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.clearRect(0, 0, cv.width, cv.height);
+  x.restore();
+  x.save();
+  x.beginPath();
+  x.rect(0, 0, BASE_W, viewH);
+  x.clip();
   if (shake > 0) x.translate(Math.round((Math.random() - .5) * shake), Math.round((Math.random() - .5) * shake));
   drawBackdrop(T, true);
 
@@ -1394,7 +1447,7 @@ function draw() {
     }
   });
 
-  // Взрывные кольца и пиксельные осколки
+  // Взрывные кольца и всплывающие подписи
   rings.forEach(r => {
     x.globalAlpha = Math.max(0, r.l);
     x.strokeStyle = r.c;
@@ -1402,13 +1455,6 @@ function draw() {
     x.beginPath();
     x.arc(r.x, r.y, r.r, 0, 7);
     x.stroke();
-  });
-  deb.forEach(d => {
-    x.globalAlpha = Math.min(1, d.l);
-    x.fillStyle = '#130938';
-    x.fillRect(Math.round(d.x - d.s / 2 - 0.8), Math.round(d.y - d.s / 2 - 0.8), Math.round(d.s + 1.6), Math.round(d.s + 1.6));
-    x.fillStyle = d.c;
-    x.fillRect(Math.round(d.x - d.s / 2), Math.round(d.y - d.s / 2), Math.round(d.s), Math.round(d.s));
   });
   x.globalAlpha = 1;
   pops.forEach(q => {
@@ -1422,7 +1468,7 @@ function draw() {
   // Экран победы / проигрыша
   if (state !== 'play') {
     x.fillStyle = 'rgba(12,8,45,0.72)';
-    x.fillRect(-40, -40, BASE_W + 80, viewH + 80);
+    x.fillRect(0, 0, BASE_W, viewH);
     const canOfferAd = state === 'lose' && !extraSlotUnlocked && rewardAdAvailable;
     const boxH = canOfferAd ? 232 : 186;
     const boxY = Math.round((viewH - boxH) / 2);
@@ -1454,6 +1500,16 @@ function draw() {
       label(state === 'win' ? 'ДАЛЬШЕ' : 'ЗАНОВО', 180, boxY + 132, 20, '#fff');
     }
   }
+
+  // Конфетти и осколки поверх экрана без выхода за границы
+  deb.forEach(d => {
+    x.globalAlpha = Math.min(1, d.l);
+    x.fillStyle = '#130938';
+    x.fillRect(Math.round(d.x - d.s / 2 - 0.8), Math.round(d.y - d.s / 2 - 0.8), Math.round(d.s + 1.6), Math.round(d.s + 1.6));
+    x.fillStyle = d.c;
+    x.fillRect(Math.round(d.x - d.s / 2), Math.round(d.y - d.s / 2), Math.round(d.s), Math.round(d.s));
+  });
+  x.globalAlpha = 1;
   x.restore();
   drawSettings();
 }
@@ -1490,7 +1546,7 @@ function drawSettings() {
   const g = scene === 'game', h = g ? 322 : 190;
   const topY = Math.round((viewH - (h + 50)) / 2);
   x.fillStyle = 'rgba(12,8,45,0.72)';
-  x.fillRect(-40, -40, BASE_W + 80, viewH + 80);
+  x.fillRect(0, 0, BASE_W, viewH);
   rr(30, topY + 5, 300, h, 24, '#120838');
   rr(30, topY, 300, h, 24, '#d2cbff');
   x.save();
@@ -1601,7 +1657,14 @@ function node(cx, cy, n, sel, locked) {
 function drawMenu() {
   const T = performance.now() / 1000;
   cam += (lvl - cam) * .16;
-  x.clearRect(-40, -40, BASE_W + 80, viewH + 80);
+  x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.clearRect(0, 0, cv.width, cv.height);
+  x.restore();
+  x.save();
+  x.beginPath();
+  x.rect(0, 0, BASE_W, viewH);
+  x.clip();
   drawBackdrop(T, true);
 
   const b = getMenuRoadBounds();
@@ -1694,6 +1757,7 @@ function drawMenu() {
     x.fillText('👆', 252, b.playBtnY + 46 + Math.round(Math.sin(T * 4) * 3));
   }
 
+  x.restore();
   drawSettings();
 }
 

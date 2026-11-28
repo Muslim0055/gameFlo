@@ -85,7 +85,7 @@ const BOOSTER_COSTS = {
 };
 
 function getContentShiftY() {
-  return Math.max(0, (viewH - BASE_H) * 0.45);
+  return 0;
 }
 
 function checkRewardAd() {
@@ -223,13 +223,12 @@ function computeViewportMetrics() {
   const rect = cv.getBoundingClientRect();
   const cssW = Math.max(1, rect.width || window.innerWidth || BASE_W);
   const cssH = Math.max(1, rect.height || window.innerHeight || BASE_H);
-  const aspect = cssH / cssW;
 
   viewW = BASE_W;
-  viewH = Math.max(BASE_H, Math.min(MAX_H, Math.round(BASE_W * aspect)));
-  viewScale = Math.min(cssW / viewW, cssH / viewH);
-  viewOffsetX = (cssW - viewW * viewScale) * 0.5;
-  viewOffsetY = (cssH - viewH * viewScale) * 0.5;
+  viewH = BASE_H;
+  viewScale = Math.min(cssW / BASE_W, cssH / BASE_H);
+  viewOffsetX = (cssW - BASE_W * viewScale) * 0.5;
+  viewOffsetY = (cssH - BASE_H * viewScale) * 0.5;
 }
 
 function resizeCanvas() {

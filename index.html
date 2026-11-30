@@ -75,7 +75,9 @@ let viewOffsetY = 0;
 
 let rewardAdAvailable = true;
 let vkUserId = 'local_user';
-let unl = 0; // Максимальный доступный/пройденный уровень
+let unlClassic = 0; // Максимальный открытый уровень в классике
+let unlFruits = 0;  // Максимальный открытый уровень в пакете «Фрукты и Овощи»
+let currentPack = 'classic'; // 'classic' | 'fruits'
 let coins = 120; // Стартовый баланс монет
 
 const BOOSTER_COSTS = {
@@ -86,6 +88,25 @@ const BOOSTER_COSTS = {
 
 function getContentShiftY() {
   return 0;
+}
+
+function getActiveLevels() {
+  return currentPack === 'fruits' ? FRUIT_VEG_LEVELS : CLASSIC_LEVELS;
+}
+
+function getActiveUnl() {
+  if (UNLOCK_ALL) return getActiveLevels().length - 1;
+  return currentPack === 'fruits' ? unlFruits : unlClassic;
+}
+
+function setActiveUnl(val) {
+  const maxIdx = getActiveLevels().length - 1;
+  const clamped = Math.min(maxIdx, Math.max(0, val));
+  if (currentPack === 'fruits') {
+    unlFruits = clamped;
+  } else {
+    unlClassic = clamped;
+  }
 }
 
 function checkRewardAd() {
@@ -105,7 +126,11 @@ function loadCloudProgress() {
     try {
       const savedUnl = localStorage.getItem('pixel_flows_unl');
       if (savedUnl !== null) {
-        unl = Math.min(LEVELS.length - 1, Math.max(0, parseInt(savedUnl, 10) || 0));
+        unlClassic = Math.min(CLASSIC_LEVELS.length - 1, Math.max(0, parseInt(savedUnl, 10) || 0));
+      }
+      const savedUnlFruits = localStorage.getItem('pixel_flows_unl_fruits');
+      if (savedUnlFruits !== null) {
+        unlFruits = Math.min(FRUIT_VEG_LEVELS.length - 1, Math.max(0, parseInt(savedUnlFruits, 10) || 0));
       }
       const savedCoins = localStorage.getItem('pixel_flows_coins');
       if (savedCoins !== null) {
@@ -128,8 +153,9 @@ function loadCloudProgress() {
         vkUserId = String(data.id);
       }
       const unlKey = 'pixel_flows_unl_' + vkUserId;
+      const unlFruitsKey = 'pixel_flows_unl_fruits_' + vkUserId;
       const coinsKey = 'pixel_flows_coins_' + vkUserId;
-      return vkBridge.send('VKWebAppStorageGet', { keys: [unlKey, coinsKey] });
+      return vkBridge.send('VKWebAppStorageGet', { keys: [unlKey, unlFruitsKey, coinsKey] });
     })
     .then((data) => {
       applyLocalFallback();
@@ -139,7 +165,12 @@ function loadCloudProgress() {
           if (item.key === 'pixel_flows_unl_' + vkUserId) {
             const val = parseInt(item.value, 10);
             if (!isNaN(val)) {
-              unl = Math.max(unl, Math.min(LEVELS.length - 1, val));
+              unlClassic = Math.max(unlClassic, Math.min(CLASSIC_LEVELS.length - 1, val));
+            }
+          } else if (item.key === 'pixel_flows_unl_fruits_' + vkUserId) {
+            const valF = parseInt(item.value, 10);
+            if (!isNaN(valF)) {
+              unlFruits = Math.max(unlFruits, Math.min(FRUIT_VEG_LEVELS.length - 1, valF));
             }
           } else if (item.key === 'pixel_flows_coins_' + vkUserId) {
             const cVal = parseInt(item.value, 10);
@@ -160,30 +191,38 @@ function saveCloudProgress(rewardCoins = 0) {
   if (rewardCoins > 0) {
     coins += rewardCoins;
   }
-  const nextUnl = Math.min(LEVELS.length - 1, Math.max(unl, lvl + 1));
-  if (nextUnl > unl) {
-    unl = nextUnl;
+  const activeLvls = getActiveLevels();
+  const curUnl = getActiveUnl();
+  const nextUnl = Math.min(activeLvls.length - 1, Math.max(curUnl, lvl + 1));
+  if (nextUnl > curUnl) {
+    setActiveUnl(nextUnl);
   }
 
   try {
-    localStorage.setItem('pixel_flows_unl', String(unl));
+    if (!UNLOCK_ALL) {
+      localStorage.setItem('pixel_flows_unl', String(unlClassic));
+      localStorage.setItem('pixel_flows_unl_fruits', String(unlFruits));
+    }
     localStorage.setItem('pixel_flows_coins', String(coins));
   } catch (e) {}
 
   if (typeof vkBridge !== 'undefined') {
-    vkBridge.send('VKWebAppStorageSet', {
-      key: 'pixel_flows_unl_' + vkUserId,
-      value: String(unl)
-    }).catch((err) => {
-      console.warn('Save unl storage error:', err);
-    });
+    if (!UNLOCK_ALL) {
+      vkBridge.send('VKWebAppStorageSet', {
+        key: 'pixel_flows_unl_' + vkUserId,
+        value: String(unlClassic)
+      }).catch((err) => console.warn('Save unl storage error:', err));
+
+      vkBridge.send('VKWebAppStorageSet', {
+        key: 'pixel_flows_unl_fruits_' + vkUserId,
+        value: String(unlFruits)
+      }).catch((err) => console.warn('Save unl fruits storage error:', err));
+    }
 
     vkBridge.send('VKWebAppStorageSet', {
       key: 'pixel_flows_coins_' + vkUserId,
       value: String(coins)
-    }).catch((err) => {
-      console.warn('Save coins storage error:', err);
-    });
+    }).catch((err) => console.warn('Save coins storage error:', err));
   }
 }
 
@@ -218,6 +257,7 @@ let menuBgCanvas = null;
 let menuBgDirty = true;
 let previewCanvas = null;
 let previewLvlIdx = -1;
+let previewPack = '';
 
 function computeViewportMetrics() {
   const rect = cv.getBoundingClientRect();
@@ -303,7 +343,7 @@ const FULL_ARTS = [
     'PPPKUUUWWUUUKPPP',
     'PPKUUUUWWUUUUKPP',
     'PPKUUUUUUUUKKKPP',
-    'PPKUUUUUUUKWWWKp'.toUpperCase(),
+    'PPKUUUUUUUKWWWKP',
     'PPKUUUUUUKWWWWKP',
     'PPKUUUUKKWWWWKPP',
     'PPKKKKKWWWWKKPPP',
@@ -570,18 +610,2918 @@ function genProceduralLevel(idx) {
   return { n: (isFullCanvas ? 'Картина: ' : '') + SIL_NAMES[mode], a };
 }
 
-const LEVELS = [];
+const MID_LEVELS = [
+  { n: "Медуза", a: [
+    '................',
+    '.....PPPPPP.....',
+    '...PPPPPPPPPP...',
+    '..PPPWWPPPPPPP..',
+    '..PPWPPPPPPPPP..',
+    '.PPPPPPPPPPPPPP.',
+    '.PPPPPPPPPPPPPP.',
+    '...P...L.P...L..',
+    '....P.L...P.L...',
+    '....P.L...P.L...',
+    '...P...L.P...L..',
+    '...P...L.P...L..',
+    '....P.L...P.L...',
+    '....P.L...P.L...',
+    '...P...L.P...L..',
+    '................'
+  ]},
+  { n: "Картина: Кукуруза", a: [
+    'KKKKKKKKKKKKKKKK',
+    'KKKKKKKYOKKKKKKK',
+    'KKKKKKYOYYKKKKKK',
+    'KKKKKYOYYOYKKKKK',
+    'KKKKKOYYOYYKKKKK',
+    'KKKKKYYOYYOKKKKG',
+    'KGKKKYOYYOYKKKGK',
+    'KKGKKOYYOYYKKGKK',
+    'KKKGKYYOYYOKGKKK',
+    'KKKGGYOYYOYGGKKK',
+    'WWWWGGYYOYGGWWWW',
+    'WWWWWGYOYYGWWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWWWWGGGGWWWWWW'
+  ]},
+  { n: "Кит", a: [
+    '................',
+    '...L.L.L........',
+    '...L.L.L........',
+    '....LLL.........',
+    '................',
+    '...UUUUUUUU...U.',
+    '..UUUUUUUUUU.UU.',
+    '.UWKUUUUUUUUUUU.',
+    '.UUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUU.',
+    '.UUWWWWWWWWUU...',
+    '.WWWWWWWWWWWW...',
+    '.WWWWWWWWWWWW...',
+    '...WWWWWWWW.....',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Корова", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQYYQQQQQQQQYYQQ',
+    'MMYYMMMMMMMMYYMM',
+    'WWWWMWWWWKKMMWWW',
+    'WWWWWWWWWKKWWWWW',
+    'WWKKKWWWWKKWWWWW',
+    'MMKKKWWWWWWWWMMM',
+    'MMKKKKWWWWKWWMMM',
+    'QQWWWWWWWWWWWWQQ',
+    'QQQWWWWWWWWKKKQQ',
+    'MMMWWPPPPPPKKKMM',
+    'MMMWPPPPPPPPKKMM',
+    'QQQQPPKPPKPPQQQQ',
+    'QQQQPPPPPPPPQQQQ',
+    'MMMMMPPPPPPMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Листик", a: [
+    '................',
+    '................',
+    '.......GG.......',
+    '......GYYG......',
+    '.....GGYYGG.....',
+    '.....YGYYGY.....',
+    '....GGGYYGGG....',
+    '....YGGYYGGY....',
+    '....GGGYYGGG....',
+    '.....YGYYGY.....',
+    '.....GGYYGG.....',
+    '......GYYG......',
+    '.......YY.......',
+    '.......YY.......',
+    '.......BB.......',
+    '.......BB.......'
+  ]},
+  { n: "Картина: Фотоаппарат", a: [
+    'PPBBPPBBPPBBPPBB',
+    'PPBBPPBBPPBBPPBB',
+    'BBPPBKKKKKPPBBPP',
+    'BBPPBKKKKKPPBBPP',
+    'PKKKKKKKKKKKKKKB',
+    'PKRKKKWWWWKYYYKB',
+    'BKKKKWLLLLWYYYKP',
+    'BKKKWLWLLLLWKKKP',
+    'PKKKWLLUULLWKKKB',
+    'PKKKWLLUULLWKKKB',
+    'BKKKWLLLLLLWKKKP',
+    'BKKKKWLLLLWKKKKP',
+    'PKKKKKWWWWKKKKKB',
+    'PKKKKKKKKKKKKKKB',
+    'BBPPBBPPBBPPBBPP',
+    'BBPPBBPPBBPPBBPP'
+  ]},
+  { n: "Замок-замочек", a: [
+    '................',
+    '................',
+    '.......MM.......',
+    '.....MMMMMM.....',
+    '....MM....MM....',
+    '...MM......M....',
+    '...MM......M....',
+    '..OOOOOOOOOOOO..',
+    '..YYYYYYYYYYYY..',
+    '..YYYYYKKYYYYY..',
+    '..YYYYKKKKYYYY..',
+    '..YYYYYKKYYYYY..',
+    '..YYYYYKKYYYYY..',
+    '..YYYYYYYYYYYY..',
+    '..OOOOOOOOOOOO..',
+    '................'
+  ]},
+  { n: "Картина: Мышка", a: [
+    'RRRRRRRRRRRRRRRR',
+    'RRRRRRRRRRRRRRRR',
+    'RRMMMRRRRRRMMMRR',
+    'RMMPMMRRRRMMPMMR',
+    'RMPPPMRRRRMPPPMR',
+    'RMPPPMMMMMMPPPMR',
+    'RMMMMMMMMMMMMMMR',
+    'RRMMMMMMMMMMMMRR',
+    'BBMMMKMMMMKMMMBB',
+    'BBMMMMMMMMMMMMBB',
+    'BBMMMMMMMMMMMMBB',
+    'BBMMMMMPPMMMMMBB',
+    'BBBMMMMPPMMMWWWB',
+    'BWWWMMMMMMMMMBBB',
+    'BBBBBMMMMMMBBBBB',
+    'BBBBBBBBBBBBBBBB'
+  ]},
+  { n: "Печенье", a: [
+    '................',
+    '................',
+    '....BBBBBB......',
+    '...BBOOOOO......',
+    '..BBOOKOOOO.....',
+    '..BOKOOOKOO.....',
+    '.BBOOOOOOOOOO...',
+    '.BOOOOOOOOOOOOB.',
+    '.BOKOOOOKOOOOOB.',
+    '.BOOOOOOOOOOOOB.',
+    '.BBOOOOOOOOOOBB.',
+    '..BOOKOOOKOOOB..',
+    '..BBOOOOOOOOBB..',
+    '...BBOOKOOOBB...',
+    '....BBBBBBBB....',
+    '................'
+  ]},
+  { n: "Картина: Баклажан", a: [
+    'UUUUKKKGGUUUKKKK',
+    'UUUKKKKGGUUKKKKU',
+    'UUKKGGGGGGGGKKUU',
+    'UKKKGGGGGGGGKUUU',
+    'KKKKGGGGGGGGUUUU',
+    'KKKUUGQQQQGUUUUK',
+    'KKUUMMQQQQQUUUKK',
+    'KUUUMMQQQQQQUKKK',
+    'UUUUMMQQQQQQKKKK',
+    'UUUQMMQQQQQQQKKU',
+    'UUKQQQQQQQQQQKUU',
+    'UKKQQQQQQQQQQUUU',
+    'KKKKUQQQQQQKUUUU',
+    'KKKUUUQQQQKUUUUK',
+    'KKUUUUKQQKUUUUKK',
+    'KUUUUKKKKUUUUKKK'
+  ]},
+  { n: "Подлодка", a: [
+    '................',
+    '.......YYYY.....',
+    '.......Y........',
+    '......YYYY......',
+    '......YYYY......',
+    '......YYYY......',
+    '...YYYYYYYYYY...',
+    '.YYYYYYYYYYYYYY.',
+    '.YYLYYYLYYYLYYY.',
+    'YYLLLYLLLYLLLYYY',
+    '.YYLYYYLYYYLYYY.',
+    '.YYYYYYYYYYYYYY.',
+    '...YYYYYYYYYY...',
+    '......YYYY......',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Медведь", a: [
+    'RRRRRRRRRRRRRRRR',
+    'RYYYYYYYYYYYYYYR',
+    'RYBBBYYYYYYBBBYR',
+    'RBBOBBBBBBBBOBBR',
+    'RBBOBBBBBBBBOBBR',
+    'RYBBBBBBBBBBBBYR',
+    'RYYBBBBBBBBBBYYR',
+    'RYBBBKBBBBKBBBYR',
+    'RYBBBBBBBBBBBBYR',
+    'RYBBBOOOOOOBBBYR',
+    'RYBBBOOKKOOBBBYR',
+    'RYBBOOOOOOOOBBYR',
+    'RYYBBOOKKOOBBYYR',
+    'RYYBBOOOOOOBBYYR',
+    'RYYYBBBBBBBBYYYR',
+    'RRRRRRBBBBRRRRRR'
+  ]},
+  { n: "Кроссовок", a: [
+    '................',
+    '................',
+    '................',
+    '.WWWWW..........',
+    '.WWWWWW.........',
+    '.WWWRWW.........',
+    '.WWWWRWW........',
+    '.WWWWWRW.RR.....',
+    '.WWWWWWWWRRW....',
+    '.WWWWWWWWRRWWWW.',
+    '.WWRRRRRRWWWWWW.',
+    '.WWWWWWWWWWWWWW.',
+    'KKKKKKKKKKKKKKKK',
+    'KKKKKKKKKKKKKKKK',
+    'KKKKKKKKKKKKKKKK',
+    '................'
+  ]},
+  { n: "Картина: Летучая мышь", a: [
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMKMMKMMMMMM',
+    'MKMMMMKMMKMMMMKM',
+    'MMKKMMMKKMMMKKMM',
+    'MMMKKKMKKMKKKMMM',
+    'MMKKKKRKKRKKKKMM',
+    'MMKKKKKKKKKKKKMM',
+    'MKKKKKKKKKKKKKKM',
+    'MMMMKKMWWMKKMMMM',
+    'MMMMMKMKKMKMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Рюкзак", a: [
+    '......KKKK......',
+    '......KKKK......',
+    '.....RRRRRR.....',
+    '.....RKKKKR.....',
+    '.....KRRRRK.....',
+    '....RRRRRRRR....',
+    '...RKRRRRRRKR...',
+    '...RRRRRRRRRR...',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRRRRR..',
+    '..RROOOOOOOORR..',
+    '...RRRRRRRRRR...',
+    '...ROOOYYOOOR...',
+    '....OOOOOOOO....',
+    '....OOOOOOOO....',
+    '.......RR.......'
+  ]},
+  { n: "Картина: Очки", a: [
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUKKKKKUUKKKKKUU',
+    'KKKLLLKKKKLLLKKK',
+    'KKLWLLLKKLWLLLKK',
+    'UKLLLLLKKLLLLLKU',
+    'UKLLLLLKKLLLLLKU',
+    'MKKLLLKKKKLLLKKM',
+    'MMKKKKKMMKKKKKMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Хот-дог", a: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '......OOOO......',
+    '...OOOOOOOOOO...',
+    '.OORRRRRRRRRROO.',
+    '.RYRYRYRYRYRYRY.',
+    'RRRRRRRRRRRRRRRR',
+    '.YRYRYRYRYRYRYR.',
+    '.OORRRRRRRRRROO.',
+    '...OOOOOOOOOO...',
+    '......OOOO......',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Штурвал", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQYQQQQQQQQ',
+    'KKKKKBBBBBBKKKKK',
+    'KKKYBBKBKKBBYKKK',
+    'QQQBBQQBQQQBBQQQ',
+    'QQBBQBQBQQBQBBQQ',
+    'KKBKKBKKBKBKKBKK',
+    'KBBKKKBYYBKKKBBK',
+    'YBBQBQYYYYBQBBYQ',
+    'QBBQQQBYYBQQQBBQ',
+    'KKBKKBKKBKBKKBKK',
+    'KKBBKBKKBKBKBBKK',
+    'QQQBBQQQBQQBBQQQ',
+    'QQQYBBQQBQBBYQQQ',
+    'KKKKKBBBBBBKKKKK',
+    'KKKKKKKKYKKKKKKK'
+  ]},
+  { n: "Лупа", a: [
+    '................',
+    '....KKKKK.......',
+    '...KKLLLKK......',
+    '..KKLLLLLKK.....',
+    '.KKLWWLLLLKK....',
+    '.KLLWLLLLLLK....',
+    '.KLLLLLLLLLK....',
+    '.KLLLLLLLLLK....',
+    '.KKLLLLLLLKK....',
+    '..KKLLLLLKK.....',
+    '...KKLLLKKBB....',
+    '....KKKKK.BBB...',
+    '...........BBB..',
+    '............BBB.',
+    '.............BBB',
+    '..............BB'
+  ]},
+  { n: "Картина: Апельсин", a: [
+    'QQKKQQKBQQKKQQKK',
+    'QQKKQQKGGGGKQQKK',
+    'KKQQKKGGGGGQKKQQ',
+    'KKQQKOOOOOOQKKQQ',
+    'QQKKOOOOOOOOQQKK',
+    'QQKOYYOOOOOOOQKK',
+    'KKOYOOOOOOOOOOQQ',
+    'KKOOOOOOOOOYOOQQ',
+    'QQOOOOOOYOOOOOKK',
+    'QQOYOOOOOOOOOOKK',
+    'KKOOOYOOOOOOOOQQ',
+    'KKOOOOOOOOYOOOQQ',
+    'QQKOOOOYOOOOOQKK',
+    'QQKKOOOOOOOOQQKK',
+    'KKQQKOOOOOOQKKQQ',
+    'KKQQKKQQKKQQKKQQ'
+  ]},
+  { n: "Молоток", a: [
+    '................',
+    '.MMMMMMMMMMMMMM.',
+    '.MMMMMMMMMMMMMM.',
+    '.KKKKKKKKKKKKKK.',
+    '.KKKKKKKKKKKKKK.',
+    '.KKKKKKKKKKKKKK.',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......',
+    '......OBBB......'
+  ]},
+  { n: "Картина: Цыплёнок", a: [
+    'UUUUUUYYYYUUUUUU',
+    'UUUUUUUYYUUUUUUU',
+    'UUUUUYYYYYYUUUUU',
+    'UUUUYYYYYYYYUUUU',
+    'UUUYYYYYYYYYYUUU',
+    'UUYYYYYYYYYYYYUU',
+    'UUYYYKYYYYKYYYUU',
+    'UUYYYYYYYYYYYYUU',
+    'LYOYYYYYYYYYYOYL',
+    'LOOOYYOOOOYYOOOL',
+    'LOOOYYOOOOYYOOOL',
+    'LOOOYYYYYYYYOOOL',
+    'LLOYYYYYYYYYYOLL',
+    'LLLLYYYYYYYYLLLL',
+    'LLLLLOOYYOOLLLLL',
+    'LLLLLOOLLOOLLLLL'
+  ]},
+  { n: "Банан", a: [
+    '........YYYY....',
+    '.........YYYYB..',
+    '.........YYYYBB.',
+    '.........YYYYY..',
+    '........YYYYYY..',
+    '........YYYYYY..',
+    '.......YYYYYYY..',
+    '.......YYYYYYY..',
+    '.....YYYYYYOYY..',
+    'YYYYYYOYYYYYY...',
+    'YYYYYYYYOYYYY...',
+    'YYYYYOYYYYYY....',
+    'YYYYYYYYYYY.....',
+    '.BYYYYYYYY......',
+    '.BB.YYY.........',
+    '................'
+  ]},
+  { n: "Картина: Книга", a: [
+    'YYYYOOOOYYYYOOOO',
+    'YBBBRRRRRRRRRRRY',
+    'YBBBWWWWWWWWWRRY',
+    'YBBBWWWWWWWWWRRY',
+    'OBBBWLLLLLLLWRRY',
+    'OBBBWWWWWWWWWRRO',
+    'OBBBWLLLLLLLWRRO',
+    'OBBBWWWWWWWWWRRO',
+    'YBBBWLLLLLLLWRRO',
+    'YBBBWWWWWWWWWRRY',
+    'YBBBWWWWWWWWWRRY',
+    'YBBBWWWWWWWWWRRY',
+    'OBBBWWWWWWWWWRRY',
+    'OBBBWWWWWWWWWRRO',
+    'OBBBWWWWWWWWWRRO',
+    'OYYYYOOOOYYYYOOO'
+  ]},
+  { n: "Воздушный змей", a: [
+    '................',
+    '.......RY.......',
+    '......RRYY......',
+    '.....RRRYYY.....',
+    '....RRRRYYYY....',
+    '...RRRRRYYYYY...',
+    '.YYYYYYYRRRRRRR.',
+    '...YYYYYRRRRR...',
+    '....YYYYRRRR....',
+    '.....YYYRRR.....',
+    '......YYRR......',
+    '.......YR.......',
+    '.......W........',
+    '......P.WP......',
+    '.......W........',
+    '......P.W.......'
+  ]},
+  { n: "Картина: Капля", a: [
+    'PPPPPPPPPPPPPPPP',
+    'PGGGGGGLLGGGGGGP',
+    'PGGGGGGLLGGGGGGP',
+    'PGGGGGLLLLGGGGGP',
+    'PGGGGGLLLLGGGGGP',
+    'PGGGGLLLLLLGGGGP',
+    'PGGGGLLLLLLGGGGP',
+    'PGGGLLLLLLLLGGGP',
+    'PGGLWLLLLLLLLGGP',
+    'PGGLWLLLLLLLLGGP',
+    'PGGLLWLLLLLLLGGP',
+    'PGGLLLLLLLUUUGGP',
+    'PGGLLLLLLLUUUGGP',
+    'PGGGLLLLLLUUGGGP',
+    'PGGGGLLLLLLGGGGP',
+    'PPPPPPPPPPPPPPPP'
+  ]},
+  { n: "Нота", a: [
+    '................',
+    '................',
+    '......PPPPPPP...',
+    '......PPPPPPPP..',
+    '......PPPPPPPP..',
+    '......PPPPPPPP..',
+    '......PP.....P..',
+    '......PP.....P..',
+    '......PP.....P..',
+    '......PP.....P..',
+    '...PPPPP.....P..',
+    '..PWPPPP..PPPP..',
+    '.PPPPPPP.PWPPP..',
+    '..PPPPP.PPPPPPP.',
+    '...PPP...PPPPP..',
+    '..........PPP...'
+  ]},
+  { n: "Картина: Цилиндр", a: [
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUKKKKKKKKUUUU',
+    'UUUUKMKKKKKKUUUU',
+    'UUUUKMKKKKKKUUUU',
+    'UUUUKMKKKKKKUUUU',
+    'UUUUKMKKKKKKUUUU',
+    'UUUUKKKKKKKKUUUU',
+    'UUUURRRRRRRRUUUU',
+    'UUUURRRRRRRRUUUU',
+    'UUUURRRRRRRRUUUU',
+    'KKKKKKKKKKKKKKKK',
+    'KKKKKKKKKKKKKKKK',
+    'KKKKKKKKKKKKKKKK',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU'
+  ]},
+  { n: "Паук", a: [
+    '................',
+    '................',
+    '.K............K.',
+    '..K..........K..',
+    '..KK..KKKK..KK..',
+    'K..K..RKKR..K..K',
+    '.KKKK.KKKK.KKKK.',
+    '..KKKKKKKKKKKK..',
+    '....KKKKKKKK....',
+    '...KKKRKKRKKK...',
+    'KKK.KKKKKKKK.KKK',
+    '...KKKKKKKKKK...',
+    '...K..KKKK..K...',
+    '..K..........K..',
+    '.K............K.',
+    '................'
+  ]},
+  { n: "Картина: Панда", a: [
+    'RRRRRRRRRRRRRRRR',
+    'RRKKKRRRRRRKKKRR',
+    'RKKKKKRRRRKKKKKR',
+    'RKKKKWWWWWWKKKKR',
+    'RKKKWWWWWWWWKKKR',
+    'RRKWWWWWWWWWWKRR',
+    'RRWWKKWWWWKKWWRR',
+    'RRWWKKKWWKKKWWRR',
+    'RRWKKWKWWKWKWWRR',
+    'RWWWKKKWWKKKWWWR',
+    'BBWWKKWWWWKKWWBB',
+    'BBWWWWWKKWWWWWBB',
+    'BBWWWWKWWKWWWWBB',
+    'BBBWWWWKKWWWWBBB',
+    'BBBBWWWWWWWWBBBB',
+    'BBBBBWWWWWWBBBBB'
+  ]},
+  { n: "Ёжик", a: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '...K..K.K....K..',
+    '...KKKK.K.KK.K..',
+    '..KKKKKKKKKKKK..',
+    '..KKKKKKKKKKKKK.',
+    '.BKKKKKKKKOOOOK.',
+    '.BBBBBBBBOOOKOO.',
+    'BBBBBBBBBOOOOOKK',
+    '.BBBBBBBBOOOOOO.',
+    '.BBBBBBBBOOOOOO.',
+    '..BBBBBBBBOOOO..',
+    '...BBBBBBBB.....',
+    '................'
+  ]},
+  { n: "Картина: Футболка", a: [
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMWWWWWWMMMMM',
+    'YYYYLLWWWWLLYYYY',
+    'YYLLLLLWWLLLLLYY',
+    'LLLLLLLLLLLLLLLM',
+    'MLLLLLLLLLLLLLLM',
+    'YYLLLLLLLLLLLLYY',
+    'YYYYLLLLLLLYYYYY',
+    'MMMMLLWWWWLMMMMM',
+    'MMMMLLWRRWLMMMMM',
+    'YYYYLLWWWWLYYYYY',
+    'YYYYLLLLLLLYYYYY',
+    'MMMMLLLLLLLMMMMM',
+    'MMMMLLLLLLLMMMMM',
+    'YYYYLLLLLLLYYYYY',
+    'YYYYYYYYYYYYYYYY'
+  ]},
+  { n: "Помидор", a: [
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '...GGGGGGGGGG...',
+    '...GGGGGGGGGG...',
+    '...RRGRRRRGRR...',
+    '..RRRRRRRRRRRR..',
+    '..RWWRRRRRRRRR..',
+    '.RRWRRRRRRRRRRR.',
+    '.RRRRRRRRRRRRRR.',
+    '.RRRRRRRRRRRRRR.',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRRRRR..',
+    '...RRRRRRRRRR...',
+    '.....RRRRRR.....',
+    '................'
+  ]},
+  { n: "Картина: Сыр", a: [
+    'BBQQBBQQBBQQBBQQ',
+    'BBQQBBQQBBQQBBQQ',
+    'QQBBQQBBQQBBQQBB',
+    'QQBBQQBBQQBBQQBB',
+    'YYYYYBQQBBQQBBQQ',
+    'YYYYYYYYYYQQBBQQ',
+    'YYYOYYYYYYYYYOOB',
+    'YYOOOYYYYOYYYOOB',
+    'YYYOYYYYOOOYYOOQ',
+    'YYYYYYYYOOOYYOOQ',
+    'YYYYYYYYYOYYYOOB',
+    'OOOOOOOOOOOOOOOO',
+    'YYYYYOYYYYYOOOOO',
+    'YYYYYOYYYYYOOOOO',
+    'YYYYYYYYYYYYYOOO',
+    'QQBBQQBBQQBBQQBB'
+  ]},
+  { n: "Чайник", a: [
+    '................',
+    '......UU........',
+    '.....UUUU.......',
+    '.....UUUU.......',
+    '....LLLLLL......',
+    '....LLLLLL......',
+    '...LLLLLLLL...LL',
+    '.LLLWLLLLLLL..L.',
+    'L.LLLLWWLLLL.LL.',
+    'L.LLLLWWLLLLLL..',
+    'L.LLLLWWLLLLLL..',
+    '.LLLLLLLLLLLL...',
+    '...LLLLLLLL.....',
+    '...UUUUUUUU.....',
+    '...UUUUUUUU.....',
+    '................'
+  ]},
+  { n: "Картина: Морская звезда", a: [
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGOOGGGGGGG',
+    'GGGGGGGOOGGGGGGG',
+    'GGGYGGOYOOGGYGGG',
+    'GOOOOOOOOOOOOOOG',
+    'GGOOOOOOOOOOOOGG',
+    'PPPOOOOYOOOOOPPP',
+    'PPPPPOOOOOOPPPPP',
+    'PPPPYOOOOOOYPPPP',
+    'PPPPOOOOOOOOPPPP',
+    'PPPPOOYPPYOOPPPP',
+    'PPPPOOPPPPOOPPPP',
+    'PPPPPPPPPPPPPPPP',
+    'PPPPPPPPPPPPPPPP'
+  ]},
+  { n: "Кубик", a: [
+    '................',
+    '................',
+    '..MMMMMMMMMMMM..',
+    '..MWWWWWWWWWWM..',
+    '..MWRRWWWWRRWM..',
+    '..MWRRWWWWRRWM..',
+    '..MWWWWWWWWWWM..',
+    '..MWWWWRRWWWWM..',
+    '..MWWWWRRWWWWM..',
+    '..MWWWWWWWWWWM..',
+    '..MWRRWWWWRRWM..',
+    '..MWRRWWWWRRWM..',
+    '..MWWWWWWWWWWM..',
+    '..MMMMMMMMMMMM..',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Яичница", a: [
+    'QQQQKKKKQQQQKKKK',
+    'QQQKWWWQQQQKKKKQ',
+    'QQKWWWWWQWWWWKQQ',
+    'QKWWWWWWWWWWWWQQ',
+    'KWWWWWWWWWWWWWWQ',
+    'KWWWWWWWWWWWWWWK',
+    'KWWWWWWYYWWWWWWW',
+    'KQWWWWYWYYYWWWWK',
+    'QQWWWWYYYYYWWWWK',
+    'QQWWWWYYYYYWWWKQ',
+    'QWWWWWYYYYYWWWWQ',
+    'QKWWWWWYYWWWWWQQ',
+    'KKWWWWWWWWWWWWQQ',
+    'KKKWWWWWWWWWQQQK',
+    'KKQQWWWWWWWQQQKK',
+    'KQQQQKKWKQQQQKKK'
+  ]},
+  { n: "Велосипед", a: [
+    '................',
+    '................',
+    '................',
+    '..........K.....',
+    '.....KKKK.K.....',
+    '......KK...K....',
+    '.......KRRRK....',
+    '......RR...R....',
+    '..KKKRRR..KRKKK.',
+    '.K...RKR.KK.R.KK',
+    'K...R..R.K..R..K',
+    'K..YRRRR.K..Y..K',
+    'K......K.K.....K',
+    '.K....K..KK...KK',
+    '..KKKK....KKKKK.',
+    '................'
+  ]},
+  { n: "Картина: Тюльпан", a: [
+    'LLLRRLLRRLLRRLLL',
+    'LUURRUURRUURRUUL',
+    'LUURRUURRUURRUUL',
+    'LUURRUURRUURRUUL',
+    'LUURRPURRUPRRUUL',
+    'LUURRRRRRRRRRUUL',
+    'LURRRRRRRRRRRRUL',
+    'LUURRRRRRRRRRUUL',
+    'LUURRRRRRRRRRUUL',
+    'LUURRRRRRRRRRGUL',
+    'LUUGRRRRRRRRGUUL',
+    'LUUUGUUGGUUGUUUL',
+    'LUUUUGUGGUGUUUUL',
+    'LUUUUUGGGGUUUUUL',
+    'LUUUUUUGGUUUUUUL',
+    'LLLLLLLGGLLLLLLL'
+  ]},
+  { n: "Радио", a: [
+    '...............K',
+    '..............K.',
+    '.............K..',
+    '............K...',
+    '.BBBBBBBBBBBBBB.',
+    '.BBBBBBBBYYYYYB.',
+    '.BOKOKOKBBBBBBB.',
+    '.BKOKOKOBBYYYBB.',
+    '.BOKOKOKBBYYYBB.',
+    '.BKOKOKOBBYYYBB.',
+    '.BOKOKOKBBBBBBB.',
+    '.BKOKOKOBBBRBBB.',
+    '.BOKOKOKBBRRRBB.',
+    '.BBBBBBBBBBRBBB.',
+    '.BBBBBBBBBBBBBB.',
+    '................'
+  ]},
+  { n: "Картина: Вулкан", a: [
+    'KKKKKKKKRKMKKKKK',
+    'KKKKKKKMKMMMKKKK',
+    'KKKKMKMMMMMOKKKK',
+    'KKKMMMMMMKMKKKKK',
+    'KKKKMKKMKKKKKKKK',
+    'KKKKKOOOOOOKKKKK',
+    'KKKKKBBRRRBKKKKK',
+    'KKKKKBBRRBBKKKKK',
+    'KKKKBBBRRBBBKKKK',
+    'KKKKBBBRRBBBKKKK',
+    'KKKBBBBBBBBBBKKK',
+    'KKKBBBBBBBBBBKKK',
+    'KKBBBBBBBBBBBBKK',
+    'KKBBBBBBBBBBBBKK',
+    'KBBBBBBBBBBBBBBK',
+    'KKKKKKKKKKKKKKKK'
+  ]},
+  { n: "Свинка", a: [
+    '................',
+    '.............P..',
+    '...P........P...',
+    '...PPPPPPPPPP...',
+    '...PPPPPPPPPP...',
+    '..PPPPPPPPPPPP..',
+    '..PPPPPPPPPPPP..',
+    '.PPPKPPPPPPKPPP.',
+    '.PPPPPPRRPPPPPP.',
+    '.PPPPRRRRRRPPPP.',
+    '.PPPPRKRRKRPPPP.',
+    '..PPPRRRRRRPPP..',
+    '..PPPRRRRRRPPP..',
+    '...PPPPRRPPPP...',
+    '.....PPPPPP.....',
+    '................'
+  ]},
+  { n: "Картина: Собака", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    'QQBBQWWWWWWQBBBQ',
+    'QBBBBWWWWWWWBBBQ',
+    'QBBBBWWWWWWWBBBQ',
+    'QBBBBKKWWKKBBBBB',
+    'QBBBBKKWWKKBBBBB',
+    'QBBBBWWWWWWBBBBB',
+    'QBBBBWWKKWWWBBBQ',
+    'MBBBBWWKKWWWBBBM',
+    'MMBBWWWWWWWWBBBM',
+    'MMMMWWWPPWWWMMMM',
+    'MMMMMWWPPWWMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Радуга", a: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '.....RRRRRR.....',
+    '...RR.OOOO.RR...',
+    '..RROOYYYYOORR..',
+    '.R.OYYY..YYYO.R.',
+    'RROYYGGGGGGYYORR',
+    'RO.YGGLLLLGGY.OR',
+    'ROYGGLUUUULGGYOR',
+    'ROYGL.U..U.LGYOR',
+    'WWWWWUU..UUWWWWW',
+    'WWWWW......WWWWW',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Телевизор", a: [
+    'GGGGKGGGGGGKGGGG',
+    'GGGGGKGGGGKGGGGG',
+    'OOOOOOKOOKOOOOOO',
+    'OOOOOOOKKOOOOOOO',
+    'GBBBBBBBBBBBBBBG',
+    'GBLLLLLLLLLBBBBG',
+    'OBLWWWLLLLLBBBBO',
+    'OBLWWWLLLLLBYBBO',
+    'GBLLLLLLLLLBBBBG',
+    'GBLLLLLLLLLBBBBG',
+    'OBLLLLLLLLLBRBBO',
+    'OBLLLLLLLLLBBBBO',
+    'GBLLLLLLLLLBBBBG',
+    'GBBBBBBBBBBBBBBG',
+    'OOOKKOOOOOOKKOOO',
+    'OOOKKOOOOOOKKOOO'
+  ]},
+  { n: "Пальма", a: [
+    '................',
+    '.....GG....GG...',
+    '.GGG.GGG..GGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    '..GGGGGGGGGGGGG.',
+    '......GGGGG.....',
+    '........BB......',
+    '.......BBB......',
+    '.......BBB......',
+    '.......BB.......',
+    '.......BB.......',
+    '.......BB.......',
+    '......BBB.......',
+    '..YYYYYYYYYYY...',
+    '..YYYYYYYYYYY...'
+  ]},
+  { n: "Картина: Ведёрко", a: [
+    'RRBBKKBBRRKKRRBB',
+    'RRBKRRBBRRBBKRBB',
+    'BBKRBBRRBBRRBKRR',
+    'BBKRBBRRBBRRBKRR',
+    'RRKBRRBBRRBBRKBB',
+    'RKUUUUUUUUUUUUKB',
+    'BBUUUUUUUUUUUURR',
+    'BBRLLLLLLLLLLBRR',
+    'RRBLLLLLLLLLLRBB',
+    'RRBLUUUUUUUULRBB',
+    'BBRLLLLLLLLLLBRR',
+    'BBRRLLLLLLLLBBRR',
+    'RRBBLLLLLLLLRRBB',
+    'RRBBUUUUUUUURRBB',
+    'BBRRLLLLLLLLBBRR',
+    'BBRRBBRRBBRRBBRR'
+  ]},
+  { n: "Глобус", a: [
+    '................',
+    '.....LLLLLL.....',
+    '....LLLLLLLL....',
+    '...GGGGGLLLLL...',
+    '..LGGGGGLLWLLL..',
+    '..LGGGGGGLLLLL..',
+    '..LGGGGGLLLLLL..',
+    '.LLGGGGLLLLLLGL.',
+    '..LLLLLLLGGGGL..',
+    '..LLLLLLLGGGGL..',
+    '..LLLLLLLGGGGL..',
+    '...LLLLLLGGGG...',
+    '....LLLLLLLL....',
+    '.....LLKKLL.....',
+    '.....KKKKKK.....',
+    '...KKKKKKKKKK...'
+  ]},
+  { n: "Картина: Компас", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQYYYYQQQQQQ',
+    'QQQQYYYYYYYYQQQQ',
+    'QQQYYWWWWWWYYQQQ',
+    'QQYYWWWRRWWWYYQQ',
+    'QYYWWWWRRWWWWYYQ',
+    'QYYWWWWRRWWWWYYQ',
+    'QYWWWWRRRRWWWWYQ',
+    'MYWWWWUKKUWWWWYM',
+    'MYWWWWUUUUWWWWYM',
+    'MYYWWWWUUWWWWYYM',
+    'MYYWWWWUUWWWWYYM',
+    'MMYYWWWUUWWWYYMM',
+    'MMMYYWWWWWWYYMMM',
+    'MMMMYYYYYYYYMMMM',
+    'MMMMMMYYYYMMMMMM'
+  ]}
+];
+
+const CLASSIC_LEVELS = [];
 let fullIdx = 0, artIdx = 0;
 for (let i = 0; i < 90; i++) {
   if (i % 3 === 0 && fullIdx < FULL_ARTS.length) {
-    LEVELS.push(FULL_ARTS[fullIdx++]);
+    CLASSIC_LEVELS.push(FULL_ARTS[fullIdx++]);
   } else if (artIdx < ARTS.length) {
-    LEVELS.push(ARTS[artIdx++]);
+    CLASSIC_LEVELS.push(ARTS[artIdx++]);
   } else if (fullIdx < FULL_ARTS.length) {
-    LEVELS.push(FULL_ARTS[fullIdx++]);
+    CLASSIC_LEVELS.push(FULL_ARTS[fullIdx++]);
   } else {
-    LEVELS.push(genProceduralLevel(i));
+    CLASSIC_LEVELS.push(MID_LEVELS[i - 40] || genProceduralLevel(i));
   }
+}
+
+const EXTRA_LEVELS = [
+  { n: "Пешка", a: [
+    '................',
+    '................',
+    '......WWWW......',
+    '.....WLLWWW.....',
+    '.....WWWWWW.....',
+    '.....WWWWWW.....',
+    '.....WWWWWW.....',
+    '.......WW.......',
+    '......WWWW......',
+    '.....WLLLLW.....',
+    '.....WWWWWW.....',
+    '....WWWWWWWW....',
+    '...WWWWWWWWWW...',
+    '...WWWWWWWWWW...',
+    '..KKKKKKKKKKKK..',
+    '..KKKKKKKKKKKK..'
+  ]},
+  { n: "Картина: Кекс", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQGQQQQQQQ',
+    'KKKKKKKRRKKKKKKK',
+    'KKKKKKRRRRKKKKKK',
+    'QQQPPPPRRPPPPQQQ',
+    'QQPPPPPPPPPPPPQQ',
+    'KPPPWPPPPPWPPPPK',
+    'KPPPPPPPPPPPPPPK',
+    'QQQPPPPPPPPPPQQQ',
+    'QQPPPPPPPPPPPPQQ',
+    'KKBOBBOBBOBBOBKK',
+    'KKKOBBOBBOBBOKKK',
+    'QQQOBBOBBOBBOQQQ',
+    'QQQQBBOBBOBBQQQQ',
+    'KKKKBBOBBOBBKKKK',
+    'KKKKKKKKKKKKKKKK'
+  ]},
+  { n: "Подарок", a: [
+    '................',
+    '....YYY..YYY....',
+    '....Y.YYYY.Y....',
+    '....Y.YYYY.Y....',
+    'PPPPYYYYYYYYPPPP',
+    'PPPPPPPYYPPPPPPP',
+    'PPPPPPPYYPPPPPPP',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '.RRRRRRYYRRRRRR.',
+    '................'
+  ]},
+  { n: "Картина: Краб", a: [
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMRRMMMMMMMMMRRM',
+    'MRRRRMMMMMMMRRRR',
+    'MRRMRMWMMWMMMRRR',
+    'MRRRRRKMMKRRRRRR',
+    'MMRRRRRRRRRRRRRM',
+    'MMMRRRRRRRRRRMMM',
+    'YYYRRRRRRRRRRYYY',
+    'YYRRRRRRRRRRRRYY',
+    'YYYRRRKKKKRRRYYY',
+    'YYYRRRRRRRRRRYYY',
+    'YYRYYRRRRRRYYRYY',
+    'YRYYYYYYYYYYYYRY',
+    'YYYRYYYYYYYYRYYY',
+    'YYYYYYYYYYYYYYYY'
+  ]},
+  { n: "Флаг", a: [
+    '...YY...........',
+    '...BBLLLLLLLLLL.',
+    '...BBLLLLLLLLLL.',
+    '...BBLLLLLLLLLL.',
+    '...BBLLLLLLLLLL.',
+    '...BBYYYYYYYYYY.',
+    '...BBYYYYYYYYYY.',
+    '...BBYYYYYYYYYY.',
+    '...BBYYYYYYYYYY.',
+    '...BBRRRRRRRRRR.',
+    '...BBRRRRRRRRRR.',
+    '...BBRRRRRRRRRR.',
+    '...BBRRRRRRRRRR.',
+    '...BB...........',
+    '.BBBBBB.........',
+    '.BBBBBB.........'
+  ]},
+  { n: "Картина: Шарик", a: [
+    'OOOOOOOOOOOOOOOO',
+    'OPPPPYYYYYYPPPPO',
+    'OPPPYYYYYYYYPPPO',
+    'OPPPYWWYYYYYPPPO',
+    'OPPPYWYYYYYYPPPO',
+    'OPPPYYYYYYYYPPPO',
+    'OPPPYYYYYYYYPPPO',
+    'OPPPYYYYYYYYPPPO',
+    'OPPPYYYYYYYYPPPO',
+    'OPPPPYYYYYYPPPPO',
+    'OPPPPPYWWYPPPPPO',
+    'OPPPPPPUPPPPPPPO',
+    'OPPPPPPUPPPPPPPO',
+    'OPPPPPPUPPPPPPPO',
+    'OPPPPPPUPPPPPPPO',
+    'OOOOOOOUOOOOOOOO'
+  ]},
+  { n: "Бабочка", a: [
+    '................',
+    '....KR....RK....',
+    '..KKKKR..RKKKK..',
+    '..KKKKKRRKKKKK..',
+    '.KKKYKKRRKKYKKK.',
+    '.KKYYYKRRKYYYKK.',
+    '.KKKYKKRRKKYKKK.',
+    '..KKKKKRRKKKKK..',
+    '..KKWWKRRKWWKK..',
+    '...WWWWRRWWWW...',
+    '..WWWWWRRWWWWW..',
+    '..WWYYWRRWYYWW..',
+    '..WWWWWRRWWWWW..',
+    '...WWWWRRWWWW...',
+    '....WW....WW....',
+    '................'
+  ]},
+  { n: "Картина: Свеча", a: [
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUOOUUUUUUU',
+    'UUUUUUUOOUUUUUUU',
+    'UUUUUUOYOOUUUUUU',
+    'UUUUUUUYOUUUUUUU',
+    'UUUUUUUOOUUUUUUU',
+    'UUUUMMWKKWWWUUUU',
+    'UUUUMMWWWWWWUUUU',
+    'UUUUMMWWWWWWUUUU',
+    'UUUUMMWWWWWWUUUU',
+    'LLLLMMWWWWWWLLLL',
+    'LLLLMMWWWWWWLLLL',
+    'LLLLMMWWWWWWLLLL',
+    'LLLLMMWWWWWWLLLL',
+    'LLYYYYYYYYYYYYLL',
+    'LLYYYYYYYYYYYYLL'
+  ]},
+  { n: "Ёлочный шар", a: [
+    '.......MM.......',
+    '......YYYY......',
+    '......YYYY......',
+    '......YYYY......',
+    '.....RRRRRR.....',
+    '....WWRRRRRR....',
+    '...WRRRRRRRRR...',
+    '..RRRRRRRRRRRR..',
+    '..YYYYYYYYYYYY..',
+    '..YYYYYYYYYYYY..',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRRRRR..',
+    '...WRRWRRWRRW...',
+    '....RRRRRRRR....',
+    '.....RRRRRR.....',
+    '................'
+  ]},
+  { n: "Картина: Арбуз", a: [
+    'QQMMQQMMQQMMQQMM',
+    'QQMMQQMMQQMMQQMM',
+    'GWRRRRRRRRRRRRWG',
+    'GWRRRRRRRRRRRRWG',
+    'QWRRRRRRRRRRRRWM',
+    'QWRRRRRRRKRRRRWM',
+    'MGWRRKRRRRRRRWGQ',
+    'MMGKRRRRRRRRWGQQ',
+    'QQMGWRRKRRRKGQMM',
+    'QQMMGWWWWWWGQQMM',
+    'MMQQMMKGGKQQMMQQ',
+    'MMQQMMQQMMQQMMQQ',
+    'QQMMQQMMQQMMQQMM',
+    'QQMMQQMMQQMMQQMM',
+    'MMQQMMQQMMQQMMQQ',
+    'MMQQMMQQMMQQMMQQ'
+  ]},
+  { n: "Кораблик", a: [
+    '................',
+    '.......R..G.....',
+    '.......R..G.....',
+    '.....U.R.GGG....',
+    '.....U.R.GGG....',
+    '....UUURGGGGG...',
+    '....UUURGGGGG...',
+    '...UUUUUGGGGGG..',
+    '...UUUUUGGGGGG..',
+    '.......R........',
+    '.YYYYYYYYYYYYYY.',
+    '.YYYYYYYYYYYYYY.',
+    '..YYYYYYYYYYYY..',
+    '...YYYYYYYYYY...',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Черепаха", a: [
+    'LLLLWWWWLLLLWWWW',
+    'LLLWWWWLLLLWWWWL',
+    'LLGGWWLLLLWWWWLL',
+    'LWGGGLLLLWWGGLLL',
+    'WWGGGGGGYYYGGLLL',
+    'WWGGGGGYYYGGGLLW',
+    'WWGGGGYYYGGGYGWW',
+    'WLGGGYYYGGGYYGKG',
+    'GGGGYYYGGGYYYGGG',
+    'LLGYYYGGGYYYGGGG',
+    'LLGYYGGGYYYGGGLL',
+    'LWGGGGGYYYGGGGLL',
+    'WWGGGGYYYGGGGGLL',
+    'WWGGLLLWWWWLGGLW',
+    'WWGGLLWWWWLLGGWW',
+    'WLLLLWWWWLLLLWWW'
+  ]},
+  { n: "Барабан", a: [
+    '.YBY........YBY.',
+    '..B..........B..',
+    '..B..........B..',
+    '..B..........B..',
+    '..B..........B..',
+    '..WWWWWWWWWWWW..',
+    '.WLLLLLLLLLLLLW.',
+    '.RWWWWWWWWWWWWR.',
+    '.RWRWRWRWRWRWRR.',
+    '.RRWRWRWRWRWRWR.',
+    '.RWRWRWRWRWRWRR.',
+    '.RRWRWRWRWRWRWR.',
+    '.RWRWRWRWRWRWRR.',
+    '.YYYYYYYYYYYYYY.',
+    '.YYYYYYYYYYYYYY.',
+    '................'
+  ]},
+  { n: "Картина: Груша", a: [
+    'MMMMMMMBMMGMMMMM',
+    'MMMMMMMBGGGMMMMM',
+    'MMMMMMMBMMMMMMMM',
+    'MMMMMMMBGMMMMMMM',
+    'MMMMMMGGGGMMMMMM',
+    'MMMMMGGGGGGMMMMM',
+    'MMMMMGGGGGGMMMMM',
+    'MMMMGGGGGGGGMMMM',
+    'MMMMGGYGGGGGMMMM',
+    'MMMGGYGGGGGGGMMM',
+    'MMMGGYGGGGGGGMMM',
+    'MMMGGGGGGGGGGMMM',
+    'MMMMGGGGGGGGMMMM',
+    'MMMMGGGGGGGGMMMM',
+    'MMMMMGGGGGGMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Телефон", a: [
+    '...KKKKKKKKKK...',
+    '...KKKWWWWKKK...',
+    '...KLLLLLLLLK...',
+    '...KLLLLLLLLK...',
+    '...KLWWWWWWLK...',
+    '...KLWWWWWWLK...',
+    '...KLLLLLLLLK...',
+    '...KLPPPLYYLK...',
+    '...KLPPPLYYLK...',
+    '...KLLLLLLLLK...',
+    '...KLGGGGGGLK...',
+    '...KLGGGGGGLK...',
+    '...KLLLLLLLLK...',
+    '...KKKKWWKKKK...',
+    '...KKKKWWKKKK...',
+    '...KKKKKKKKKK...'
+  ]},
+  { n: "Картина: Ракушка", a: [
+    'RRRRRRRRRRRRRRRR',
+    'RRRRRRRRRRRRRRRR',
+    'BBBBBPMPMMPBBBBB',
+    'BBWPWPWPWWPWPWBB',
+    'RPMPMPMPMMPMPMPR',
+    'RRWPWPWPWWPWPWRR',
+    'BBPPMPMPMMPMPPBB',
+    'BBBPWPWPWWPWPBBB',
+    'RRRPMPMPMMPMPRRR',
+    'RRRRPPWPWWPPRRRR',
+    'BBBBBPMPMMPBBBBB',
+    'BBBBBPWPWWPBBBBB',
+    'RRRRRRMPMMRRRRRR',
+    'RRRRRMMMMMMRRRRR',
+    'BBBBBMMMMMMBBBBB',
+    'BBBBBMMMMMMBBBBB'
+  ]},
+  { n: "Сова", a: [
+    '................',
+    '................',
+    '...BB......BB...',
+    '...BB......BB...',
+    '.....BBBBBB.....',
+    '....WWWBBWWW....',
+    '...WWKWBBWKWW...',
+    '..BWKKKWWKKKWB..',
+    '..BWWKWBBWKWWB..',
+    '..BBWWWOOWWWBB..',
+    '..BBBBBOOBBBBB..',
+    '..BBBYBOBYBYBB..',
+    '...BYOYOYOYBB...',
+    '....BOBOBOBY....',
+    '.....BBBBBB.....',
+    '................'
+  ]},
+  { n: "Картина: Кубок", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQYYYYYYYYYYQQQ',
+    'YYYYOYYYYYYOYYYY',
+    'YYYYOYYRRYYOYYYY',
+    'QYYYOYYRRYYOYYYQ',
+    'QQQYOYYYYYYOYQQQ',
+    'QQQYYYYYYYYYYQQQ',
+    'QQQYYYYYYYYYYQQQ',
+    'KKKKKYYYYYYKKKKK',
+    'KKKKKKYYYYKKKKKK',
+    'KKKKKKKYYKKKKKKK',
+    'KKKKKKKYYKKKKKKK',
+    'KKKKKKKYYKKKKKKK',
+    'KKKKBBBBBBBBKKKK',
+    'KKKKBBBBBBBBKKKK',
+    'KKKBBBBBBBBBBKKK'
+  ]},
+  { n: "Тыква", a: [
+    '................',
+    '.........G......',
+    '.......GGG......',
+    '.......GG.......',
+    '.....OBGGBO.....',
+    '...OOOBOOBOOO...',
+    '..OOOOBOOBOOOO..',
+    '.OOOOOBOOBOOOOO.',
+    '.OOOKKBOOBKKOOO.',
+    'OOOOKKBOOBKKOOOO',
+    '.OOOOOKOOKOOOOO.',
+    '.OOOOKKKKKKOOOO.',
+    '..OOOOBOOBOOOO..',
+    '...OOOBOOBOOO...',
+    '.....OBOOBO.....',
+    '................'
+  ]},
+  { n: "Картина: Мишень", a: [
+    'PPPPPPPPPPPPPPPP',
+    'PGGGGGGGGGGGGGGP',
+    'PGGGGGGGGGGGGGGP',
+    'PGLLLLLLLLLLLLGP',
+    'PGKKKKKKKKKKKKGP',
+    'PGKKRRRRRRRRKKGP',
+    'PGKKRRRYYRRRKKGP',
+    'PGKKRRYYYYRRKKGP',
+    'PGKKRRYYYYRRKKGP',
+    'PGKKRRYYYYRRKKGP',
+    'PGKKRRRYYRRRKKGP',
+    'PGKKRRRRRRRRKKGP',
+    'PGKKKKKKKKKKKKGP',
+    'PGLLLLLLLLLLLLGP',
+    'PGGGGGGGGGGGGGGP',
+    'PPPPPPPPPPPPPPPP'
+  ]},
+  { n: "Баскетбольный мяч", a: [
+    '................',
+    '.....OOKOOO.....',
+    '....OOOKOOOO....',
+    '...OOYOKOOOOO...',
+    '..KOYOOKOOOOOK..',
+    '.OKOOOOKOOOOOKO.',
+    '.OOKOOOKOOOOKOO.',
+    '.KKKKKKKKKKKKKK.',
+    '.OOKOOOKOOOOKOO.',
+    '.OOKOOOKOOOOKOO.',
+    '.OKOOOOKOOOOOKO.',
+    '..KOOOOKOOOOOK..',
+    '...OOOOKOOOOO...',
+    '....OOOKOOOO....',
+    '.....OOKOOO.....',
+    '................'
+  ]},
+  { n: "Картина: Ананас", a: [
+    'WWWWWWWGGWWWWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWWWGWGGWGWWWWW',
+    'WWWGWGWGGWGWGWWW',
+    'WWWGWGWGGWGWGWWW',
+    'WWWGWWOYOBWWGWWW',
+    'WWWWWOYOOOYWWWWW',
+    'WWWWOYOBOYOBWWWW',
+    'WWWWYOOOYOOOWWWW',
+    'WWWYOBOYOBOYOWWW',
+    'RRROOOYOOOYOORRR',
+    'RRRBOYOBOYOBORRR',
+    'RRRRYOOOYOOORRRR',
+    'RRRROBOYOBOYRRRR',
+    'RRRRROYOOOYRRRRR',
+    'RRRRRROBOYRRRRRR'
+  ]},
+  { n: "Облако", a: [
+    '................',
+    '................',
+    '................',
+    '......OOOOOO....',
+    '......OOOOOO....',
+    '....OOOOOOOOO...',
+    '...OOOOOOOOOOO..',
+    '..OOOOOOOOOOOOO.',
+    '..OOOOOOOOOOOOO.',
+    '..OOOOOOOOOOOOO.',
+    '...OOOOOOOOOOOO.',
+    '...BBBBBBBBBBB..',
+    '................',
+    '....G...G...G...',
+    '...G...G...G....',
+    '................'
+  ]},
+  { n: "Картина: Солнце", a: [
+    'YYOOYYOPYYOOYYOO',
+    'YYOOYYOPYYOOYYOO',
+    'OOPYOOYPOOYYOPYY',
+    'OOYPOOYYOOYYPOYY',
+    'YYOOPYUUUUOPYYOO',
+    'YYOOYUUUUUUOYYOO',
+    'OOYYUUUWWUUUOOYY',
+    'OOYYUUWWWWUUOOYY',
+    'PPPOUUWWWWUUYPPP',
+    'YYOOUUUWWUUUYYOO',
+    'OOYYOUUUUUUYOOYY',
+    'OOYYPOUUUUYPOOYY',
+    'YYOPYYOOYYOOPYOO',
+    'YYPOYYOOPYOOYPOO',
+    'OOYYOOYYPOYYOOYY',
+    'OOYYOOYYPOYYOOYY'
+  ]},
+  { n: "Пицца", a: [
+    '................',
+    '.BBBBBBBBBBBBBB.',
+    '.BBBBBBBBBBBBBB.',
+    '..YYYYGYYYRYYY..',
+    '..YYYRYYYRRRYY..',
+    '...YRRRYYRRYY...',
+    '...YYRYYRRRYY...',
+    '....YRYYGRYY....',
+    '....RRRRYYYY....',
+    '.....RRRRYY.....',
+    '.....YYRGYY.....',
+    '......RRRY......',
+    '......YRYY......',
+    '.......YY.......',
+    '.......YY.......',
+    '................'
+  ]},
+  { n: "Картина: Наушники", a: [
+    'PPPPUUUUPPPPUUUU',
+    'PPPUUUUPPPPUUUUP',
+    'PPUUUUKKKKUUUUPP',
+    'PUUUKKKKKKKKUPPP',
+    'UUUKKKKPUKKKKPPP',
+    'UUKKKPPUUUUKKKPU',
+    'UKKKPPUUUUPPKKKU',
+    'UKKPPUUUUPPPPKKU',
+    'RRRRKUUUPPPKRRRR',
+    'RORRKUUPPPPKRROR',
+    'RORRKUPPPPUKRROR',
+    'RORRKPPPPUUKRROR',
+    'RORRKPPPUUUKRROR',
+    'RORRPPPUUUUPRROR',
+    'RRRRPPUUUUPPRRRR',
+    'UPPPPUUUUPPPPUUU'
+  ]},
+  { n: "Машинка", a: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '....KRRKKRRK....',
+    '....KRRKKRRK....',
+    '....KRRKKRRK....',
+    '.KKKKKKKKKKKKKK.',
+    '.WKKKKKKKKKKKKW.',
+    '.KKKKKKKKKKKKKK.',
+    '.KKKYKKKKKKYKKK.',
+    '.KKYYYKKKKYYYKK.',
+    '..YYWYY..YYWYY..',
+    '...YYY....YYY...',
+    '....Y......Y....'
+  ]},
+  { n: "Картина: Кролик", a: [
+    'UUUUUWUUUUWUUUUU',
+    'UUUUWPWUUWPWUUUU',
+    'UUUUWPWUUWPWUUUU',
+    'UUUUWPWUUWPWUUUU',
+    'UUUUWPWUUWPWUUUU',
+    'UUUUWPWUUWPWUUUU',
+    'UUUUWWWWWWWWUUUU',
+    'UUUUWWWWWWWWUUUU',
+    'UUUWWWWWWWWWWUUU',
+    'UUUWWKWWWWKWWUUU',
+    'UUWWWWWWWWWWWWUU',
+    'UUUWWWWPPWWWWUUU',
+    'UUUPWWWKKWWWWUUU',
+    'UUUUWWWWWWWWUUUU',
+    'UUUUUWWWWWWUUUUU',
+    'UUUUUUUUUUUUUUUU'
+  ]},
+  { n: "Банка варенья", a: [
+    '................',
+    '................',
+    '...YYYYYYYYYY...',
+    '...YOOOOOOOOY...',
+    '...LLLLLLLLLL...',
+    '...LWWWWWWWWL...',
+    '...LLLLLLLLLL...',
+    '...LLLLLLLLLL...',
+    '...LRRRRRRRRL...',
+    '...LRPRRRRRRL...',
+    '...LRPRWWWRRL...',
+    '...LRRRWWWRRL...',
+    '...LRRRRRRRRL...',
+    '...LRRRRRRRRL...',
+    '...LLLLLLLLLL...',
+    '................'
+  ]},
+  { n: "Картина: Паровозик", a: [
+    'BBBBWBBBBBBBBBBB',
+    'BBBWBWBBBBBBBBBB',
+    'MMMMMMMMMKKKKKKM',
+    'MMRRRRRMMMUUUUMM',
+    'BBRLLLRBBBUUUUBB',
+    'BBRLLLRBBBUUUUBB',
+    'MRRRRRRRMMUUUUMM',
+    'MRRRRRRRUUUUUUUM',
+    'BRRRRRRRUULLLLUB',
+    'BRRRRRRRUULLLLUB',
+    'MRRRRRRRUUUUUUUM',
+    'MRRRRRRRUUUUUUUM',
+    'BRKKKRKKKUKKKUUB',
+    'BBKYKBKYKBKYKBBB',
+    'MMKKKMKKKMKKKMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Зонтик", a: [
+    '................',
+    '................',
+    '....GGYYYGGG....',
+    '..YGGGYYYGGGYY..',
+    '..YGGGYYYGGGYY..',
+    '.YYGGGYYYGGGYYY.',
+    '.YYGGGYYYGGGYYY.',
+    '.......R........',
+    '.......R........',
+    '.......R........',
+    '.......R........',
+    '.......R........',
+    '......RR........',
+    '.....RR.........',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Волны", a: [
+    'WWWWWPPPWWWWWPPP',
+    'WKKWWPPWWKKWWPPW',
+    'WKKKWWWWWKKKWWWW',
+    'KKKKKWWWKKKKKWWW',
+    'KLLKKWWKKLLKKWWK',
+    'KLLLKKKKKLLLKKKK',
+    'LLLLLKKKLLLLLKKK',
+    'LPPLLKKLLPPLLKKL',
+    'LPPPLLLLLPPPLLLL',
+    'PPPPPLLLPPPPPLLL',
+    'PWWPPLLPPWWPPLLP',
+    'PWWWPPPPPWWWPPPP',
+    'WWWWWPPPWWWWWPPP',
+    'WKKWWPPWWKKWWPPW',
+    'WKKKWWWWWKKKWWWW',
+    'KKKKKWWWKKKKKWWW'
+  ]},
+  { n: "Бочка", a: [
+    '................',
+    '................',
+    '.....BBOOBB.....',
+    '....KKKKKKKK....',
+    '...BOBBOOBBBO...',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '..BBOBBOOBBBOB..',
+    '...KKKKKKKKKK...',
+    '....OBBOOBBB....',
+    '.....BBBBBB.....',
+    '................'
+  ]},
+  { n: "Картина: Пирамида", a: [
+    'GGGGGGGGGGGGGGGG',
+    'GKKKKKKKKKKKKKKG',
+    'GKKKKKKKKKKKUUUG',
+    'GKKKKKKKKKKKUUUG',
+    'GKKKKKKWLKKKUUUG',
+    'GKKKKKKWLKKKKKKG',
+    'GKKKKKWWLLKKKKKG',
+    'GKKKKWWWLLLKKKKG',
+    'GKKKWWWWLLLLKKKG',
+    'GKKKWWWWLLLLKKKG',
+    'GKKWWWWWLLLLLKKG',
+    'GKWWWWWWLLLLLLKG',
+    'GKWWWWWWLLLLLLKG',
+    'GWWWWWWWLLLLLLLG',
+    'PPPPPPPPPPPPPPPP',
+    'PPPPPPPPPPPPPPPP'
+  ]},
+  { n: "Дерево", a: [
+    '................',
+    '......KKKK......',
+    '.....KKKKKK.....',
+    '....KKKKKKKK....',
+    '....KGKKKKKK....',
+    '...KKKKKKKKKK...',
+    '...KKKKKKKGKKK..',
+    '..KKKKKKKKKKKKK.',
+    '..KKKKKGKKKKKKK.',
+    '..KKKKKKKKKKKKK.',
+    '...KKKKYY.KKKK..',
+    '....KK.YY..KK...',
+    '.......YY.......',
+    '.......YY.......',
+    '.......YY.......',
+    '................'
+  ]},
+  { n: "Картина: Божья коровка", a: [
+    'BBBBKBBBBBBKBBBB',
+    'BBBBBKKKKKKBBBBB',
+    'BBBBBBKKKKBBBBBB',
+    'BBBBBKWKKWKBBBBB',
+    'BBBBRRKKKKRRBBBB',
+    'BBBRRKKKKKKRRBBB',
+    'BBBRKKKKKKKKRBBB',
+    'BBRRKKRKKRKKRRBB',
+    'BBRKKKRKKRKKKRBB',
+    'BBRRKRRKKRRKRRBB',
+    'QQRKRRRKKRRRKRQQ',
+    'QQKKKRRKKRRKKKQQ',
+    'QQQKRRKKKKRRKQQQ',
+    'QQQRRKKKKKKRRQQQ',
+    'QQQQRRKKKKRRQQQQ',
+    'QQQQQQRKKRQQQQQQ'
+  ]},
+  { n: "Леденец", a: [
+    '................',
+    '.....WWWWWW.....',
+    '....WWLLLLWW....',
+    '...WWLLWWLLWW...',
+    '...WLLWWWWLLW...',
+    '...WLWWPPWWLW...',
+    '...WLWWPPWWLW...',
+    '...WLLWWWWLLW...',
+    '...WWLLWWLLWW...',
+    '....WWLLLLWW....',
+    '.....WWWYWW.....',
+    '.......WY.......',
+    '.......WY.......',
+    '.......WY.......',
+    '.......WY.......',
+    '.......WY.......'
+  ]},
+  { n: "Картина: Ключ", a: [
+    'RRBBRRBBRRBBRRBB',
+    'RRBBPPBBRRBBRRBB',
+    'BBPPPPPPBBRRBBRR',
+    'BBPPPPPPBBRRBBRR',
+    'RPPPRRPPPRBBRRBB',
+    'RPPPRRPPPRBBRRBB',
+    'BBPPPPPPBBRRBBRR',
+    'BBPPPPPPPBRRBBRR',
+    'RRBBPPBBPPBBRRBB',
+    'RRBBRRBBRPPBRRBB',
+    'BBRRBBRRBBPPBBRR',
+    'BBRRBBRRBBRPPLRR',
+    'RRBBRRBBRRBPPPBB',
+    'RRBBRRBBRPBPPPPB',
+    'BBRRBBRRBPRPPBRR',
+    'BBRRBBRRBBRRBBRR'
+  ]},
+  { n: "Лимон", a: [
+    '................',
+    '............G...',
+    '.........GGGG...',
+    '......YYYGGGG...',
+    '....YYYYYYYY....',
+    '..YYWWYYYYYYYY..',
+    '..YYWYYYYYYYYY..',
+    '.YYYYYYYYYYYYYY.',
+    'YYYYYYYYYYYYYYYY',
+    '.YYYYYYYYYYYYYY.',
+    '..YYYYYYYYYYYY..',
+    '..YYOYYYYOYYYY..',
+    '....YYYYOYYY....',
+    '......YYYY......',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Песочные часы", a: [
+    'KKBBBBBBBBBBBBGG',
+    'KKBBBBBBBBBBBBGK',
+    'KKGYYYYYYYYYYGKK',
+    'KGGGYYYYYYYYGKKK',
+    'GGGGKWWWWWWGKKKK',
+    'GGGKKWWWWWWKKKKG',
+    'GGKKKKWWWWKKKKGG',
+    'GKKKKGWWWWKKKGGG',
+    'KKKKGGGWWKKKGGGG',
+    'KKKGGGWWWWKGGGGK',
+    'KKGGGGWWWWGGGGKK',
+    'KGGGGYYYYYYGGKKK',
+    'GGGGKYYYYYYGKKKK',
+    'GGGKYYYYYYYYKKKG',
+    'GGBBBBBBBBBBBBGG',
+    'GKBBBBBBBBBBBBGG'
+  ]},
+  { n: "Костёр", a: [
+    '................',
+    '................',
+    '.......RR.......',
+    '.......RR.......',
+    '......RRRR......',
+    '......RRRR......',
+    '.....RROORR.....',
+    '.....RROORR.....',
+    '....RROYYORR....',
+    '....RROYYORR....',
+    '................',
+    '.BBOBBBBBBBBOBB.',
+    '.BBBBKKKKKKBBBB.',
+    '...BBBBBBBBBB...',
+    '...BBBBBBBBBB...',
+    '................'
+  ]},
+  { n: "Картина: Морковка", a: [
+    'WWWWWGGGGGGWWWWW',
+    'WWWWGWGGGGWGWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWWWWGGGGWWWWWW',
+    'WWWOOOOOOOOOOWWW',
+    'WWWWOOOOOOOOWWWW',
+    'WWWWOOBOOOBOWWWW',
+    'WWWWWOOOOOOWWWWW',
+    'WWWWWOOOOOOWWWWW',
+    'WWWWWOBOOOBWWWWW',
+    'WWWWWWOOOOWWWWWW',
+    'WWWWWWOOOOWWWWWW',
+    'WWWWWWBOOOWWWWWW',
+    'WWWWWWWOOWWWWWWW',
+    'WWWWWWWOOWWWWWWW',
+    'WWWWWWWOOWWWWWWW'
+  ]},
+  { n: "Ладья", a: [
+    '................',
+    '...K.K.K.K.K....',
+    '...K.K.K.K.K....',
+    '...KKKKKKKKKK...',
+    '...MMMMMMMMMM...',
+    '.....KKKKKK.....',
+    '.....MMMMMM.....',
+    '.....KKKKKK.....',
+    '.....KKKKKK.....',
+    '.....KKKKKK.....',
+    '.....KKKKKK.....',
+    '...KKKKKKKKKK...',
+    '...MMMMMMMMMM...',
+    '..KKKKKKKKKKKK..',
+    '..MMMMMMMMMMMM..',
+    '..KKKKKKKKKKKK..'
+  ]},
+  { n: "Картина: Колокольчик", a: [
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGUUGGGGGGG',
+    'RRRRRRRUURRRRRRR',
+    'RRRRRRRUURRRRRRR',
+    'GGGGGPPPPPPGGGGG',
+    'GGGGPLPPPPPPGGGG',
+    'RRRPPLPPPPPPPRRR',
+    'RRRPPLPPPPPPPRRR',
+    'GGPPPLPPPPPPPPGG',
+    'GGPPPLPPPPPPPPGG',
+    'RRPPPPPPPPPPPPRR',
+    'RRPPPPPPPPPPPPRR',
+    'GLLLLLLLLLLLLLLG',
+    'GLLLLLLWWLLLLLLG',
+    'RRRRRRRWWRRRRRRR',
+    'RRRRRRRWWRRRRRRR'
+  ]},
+  { n: "Чашка", a: [
+    '................',
+    '....Y..Y........',
+    '.....Y..Y.......',
+    '................',
+    '..RRRRRRRRR.....',
+    '..RKKKKKKKR.....',
+    '..RKKKKKKKR.....',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRRR.R..',
+    '..RRRRRRRRR..R..',
+    '..RRRRRRRRRR.R..',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRR.....',
+    '..RRRRRRRRR.....',
+    '.GGGGGGGGGGG....',
+    '................'
+  ]},
+  { n: "Картина: Месяц", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQUUQQQQQQQQ',
+    'QQQQUUUQQQQQWQQQ',
+    'QQQUUUQQQQQQQQQQ',
+    'QQQUUUQQQQQQQQWQ',
+    'QQUULUQQQQQQQQQQ',
+    'QQUUUUQQQQQQQQQQ',
+    'MMUUUUMMMMMMMMMM',
+    'MMULUUMMMMMMMWMM',
+    'MMMUUUUMMMMMMMMM',
+    'MMMUUUUUMMMMMMMM',
+    'MMMMUUUUUUUWMMMM',
+    'MMMMMMUUUUMMMMMM',
+    'MMMMMMMMMMMMMMMM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Палатка", a: [
+    '.......BBRR.....',
+    '.......BB.......',
+    '................',
+    '.......YO.......',
+    '.......OO.......',
+    '......OOOO......',
+    '......YYOO......',
+    '.....OOOOOO.....',
+    '....OOOOOOOO....',
+    '....YYYYOOOO....',
+    '...OOOOKKOOOO...',
+    '..OOOOOKKOOOOO..',
+    '..YYYYYKKOOOOO..',
+    '.OOOOOKKKKOOOOO.',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG'
+  ]},
+  { n: "Картина: Крест", a: [
+    'MMMMMMMMMMMMMMMM',
+    'MLLLLLOOOOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MOOOOOOYYOOOOOOM',
+    'MOYYYYYPPYYYYYOM',
+    'MOYYYYYPPYYYYYOM',
+    'MOOOOOOYYOOOOOOM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOYYOLLLLLM',
+    'MLLLLLOOOOLLLLLM',
+    'MMMMMMMMMMMMMMMM'
+  ]},
+  { n: "Бургер", a: [
+    '................',
+    '................',
+    '...OOOOOOOOOO...',
+    '..OOWOOWOOWOOO..',
+    '.OOOOOOOOOOOOOO.',
+    '.OOOOOOOOOOOOOO.',
+    '.GGGGGGGGGGGGGG.',
+    '.YYYYYYYYYYYYYY.',
+    '.KKKKKKKKKKKKKK.',
+    '.KKKKKKKKKKKKKK.',
+    '..RRRRRRRRRRRR..',
+    '.OOOOOOOOOOOOOO.',
+    '.OOOOOOOOOOOOOO.',
+    '.OBBBBBBBBBBBBO.',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Цветок", a: [
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGRRGGGGGGG',
+    'GGGGGRRRRRRGGGGG',
+    'GGGGRRRRRRRRGGGG',
+    'GGGGRRRKKRRRGGGG',
+    'GGGRRRKKKKRRRGGG',
+    'GGGRRRKKKKRRRGGG',
+    'GGGGRRRKKRRRGGGG',
+    'GGGGRRRRRRRRGGGG',
+    'GGGGGRRYYRRGGGGG',
+    'PPPPPPPYYYYYYYPP',
+    'PPPYYYYYYYYYYYYP',
+    'PPYYYYYYYYYYYYPP',
+    'PPPYYYYYYPPPPPPP',
+    'PPPPPPPYYPPPPPPP',
+    'PPPPPPPYYPPPPPPP'
+  ]},
+  { n: "Виноград", a: [
+    '.......BBGGG....',
+    '.......BBGGG....',
+    '.......BB..G....',
+    '................',
+    '...MQQMQQQMQQ...',
+    '...QQQQQQQQQQ...',
+    '...QQQQQQQQQQ...',
+    '.MQQMQQQMQQQMQQ.',
+    '.QQQQQQQQQQQQQQ.',
+    '.QQQQQQQQQQQQQQ.',
+    '...MQQMQQQMQQ...',
+    '...QQQQQQQQQQ...',
+    '...QQQQQQQQQQ...',
+    '......MQQQ......',
+    '......QQQQ......',
+    '......QQQQ......'
+  ]},
+  { n: "Картина: Улитка", a: [
+    'GYRRYYRRYYRRYYRR',
+    'GYGRYYRRYYRRYYRR',
+    'RRGYRRYYRRYYRRYY',
+    'GGGYRRYYROYYRRYY',
+    'GGGRYYOOOOOOOYRR',
+    'GGGRYOOOBBBOOORR',
+    'RGGYROOBBBBBOOYY',
+    'RGGYROBBOOOBBOYY',
+    'YGGROOBBOBOBBOOR',
+    'YGGRYOBBOOOBBORR',
+    'RGGYROOBBBBBOOYY',
+    'RGGYROOOBBBOOOYY',
+    'YGGGGGOOOOOOOGRR',
+    'GGGGGGGGGGGGGGGR',
+    'GGGGGGGGGGGGGGGY',
+    'RRYYRRYYRRYYRRYY'
+  ]},
+  { n: "Подкова", a: [
+    '................',
+    '....MMMMMMMM....',
+    '...MMKKKKKKMM...',
+    '..MWKMMMMMMKWM..',
+    '..MKMK....KMKM..',
+    '.MWMM......MMWM.',
+    '.MKMK......KMKM.',
+    '.MKM........MKM.',
+    '.WKMK......KMKW.',
+    '.MKMM......MMKM.',
+    '..MKM......MKM..',
+    '.WMMK......KMMW.',
+    '...MM......MM...',
+    '....M......M....',
+    '................',
+    '................'
+  ]},
+  { n: "Картина: Ёлка", a: [
+    'WWWWOOOYYWWWOOOO',
+    'WWWOOOOYYWWOOOOW',
+    'WWOOOOWYWWOOOOWW',
+    'WOOOOWWGGOOOOWWW',
+    'OOOOWWGGGGOOWWWW',
+    'OOOWWGRGGGGWWWWO',
+    'OOWWWWOGGOWWWWOO',
+    'OWWWWOGGGYWWWOOO',
+    'WWWWGRGGGGGGOOOO',
+    'WWWOOOOGGWROOOOW',
+    'WWOOOGGGGGGOOOWW',
+    'WOOORGGGRGGYOWWW',
+    'OOOGGGGGGGGGGWWW',
+    'OOOWWWBBBBOWWWWO',
+    'OOWWWWBBBBWWWWOO',
+    'OWWWWOBBBBWWWOOO'
+  ]},
+  { n: "Лампочка", a: [
+    '................',
+    '......YYYY......',
+    '....YYYYYYYY....',
+    '...YWWYYYYYYY...',
+    '...WYYYYYYYYY...',
+    '...YYYYYYYYYY...',
+    '..YYYYOYOYOYYY..',
+    '...YYYYOYOYYY...',
+    '...YYYYYYYYYY...',
+    '...YYYYYYYYYY...',
+    '....YYYYYYYY....',
+    '.....YYYYYY.....',
+    '.....KKKKKK.....',
+    '.....LLLLLL.....',
+    '......KKKK......',
+    '.......KK.......'
+  ]},
+  { n: "Картина: Якорь", a: [
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQUUQQQQQQQ',
+    'QQQQQQUUUUQQQQQQ',
+    'QQQQQQUUUUQQQQQQ',
+    'QQQQQQQUUQQQQQQQ',
+    'QQQQQQQUUQQQQQQQ',
+    'QQQQUUUUUUUUQQQQ',
+    'QQQQUUUUUUUUQQQQ',
+    'UQQQQQQUUQQQQQQU',
+    'QUUQQQQUUQQQQUUQ',
+    'QUUQQQQUUQQQQUUQ',
+    'QQUUQQQUUQQQUUQQ',
+    'QQQUUQQUUQQUUQQQ',
+    'QQQUUUUQQUUUUQQQ',
+    'QQQQQUUUUUUQQQQQ',
+    'QQQQQQQQQQQQQQQQ'
+  ]},
+  { n: "Футбольный мяч", a: [
+    '................',
+    '.....WWWWWW.....',
+    '....WWWKKWWW....',
+    '...KWWWWWWWWW...',
+    '..WWWWWWWWWWWW..',
+    '.WWWWWWWWWWWWWW.',
+    '.WWWWWWKKWWWWWW.',
+    '.KWWWKKKKKKWWWK.',
+    '.KWWWWKKKKWWWWK.',
+    '.WWWWWKKKKWWWWW.',
+    '.WWWWWWWWWWWWWW.',
+    '..WWWWWWWWWWWW..',
+    '...WWWWWWWWWW...',
+    '....KWWWWWWK....',
+    '.....WWWWWW.....',
+    '................'
+  ]},
+  { n: "Картина: Самолёт", a: [
+    'KKKKKKKRRKKKKKKK',
+    'KKKKKKKWWKKKKKKK',
+    'GGGGGGGUUGGGGGGG',
+    'GGGGGGGUUGGGGGGG',
+    'KKKKKKKWWKKKKKKK',
+    'KKKKKKKWWKKKKKKK',
+    'GLLLLLLWWLLLLLLG',
+    'GGLLLLLWWLLLLLGG',
+    'KKKLLLLWWLLLLKKK',
+    'KKKKLLLWWLLLKKKK',
+    'GGGGGGGWWGGGGGGG',
+    'GGGGGGGWWGGGGGGG',
+    'KKKKLLLWWLLLKKKK',
+    'KKKKKLLWWLLKKKKK',
+    'GGGGGGLWWLGGGGGG',
+    'GGGGGGGGGGGGGGGG'
+  ]},
+  { n: "Спираль", a: [
+    'BBBBBBBBBBBBBBBB',
+    'BBBBBBBBBBBBBBBB',
+    'BBWWWWWWWWWWWWBB',
+    'BBWGGGGGGGGGGWBB',
+    'BBWGGGGGGGGGGWBB',
+    'BBWGGOOOOOOGGWBB',
+    'BBWGGOBBBBOGGWBB',
+    'BBWGGOBBBBOGGWBB',
+    'BBWGGOBBBBOGGWBB',
+    'BBWGGOBBBBOGGWBB',
+    'BBWGGOOOOOOGGWBB',
+    'BBWGGGGGGGGGGWBB',
+    'BBWGGGGGGGGGGWBB',
+    'BBWWWWWWWWWWWWBB',
+    'BBBBBBBBBBBBBBBB',
+    'BBBBBBBBBBBBBBBB'
+  ]},
+  { n: "Картина: Пчела", a: [
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGLLLGGGGLLLGGG',
+    'GGLLLLLGGLLLLLGG',
+    'GGLLLLLGGLLLLLGG',
+    'GGGLLLYYKYLLLGGG',
+    'GGGGYKYYKYYKGGGG',
+    'GGGYYKYYKYYKYGGG',
+    'RKWYYKYYKYYKYYRR',
+    'KRYYYKYYKYYKYYRK',
+    'RRYYYKYYKYYKYYRR',
+    'RRRYYKYYKYYKYRRR',
+    'RRRRYKYYKYYKRRRR',
+    'RRRRRKYYKYYKRRRR',
+    'RRRRRRRKRRRRRRRR',
+    'RRRRRRRKRRRRRRRR'
+  ]}
+];
+EXTRA_LEVELS.forEach(l => CLASSIC_LEVELS.push(l));
+
+// =========================================================================
+// НОВЫЙ ПАКЕТ: 50 УРОВНЕЙ «ФРУКТЫ И ОВОЩИ»
+// =========================================================================
+const FRUIT_VEG_LEVELS = [
+  { n: "Красное Яблоко", a: [
+    '.......BB.......',
+    '.......BBGGG....',
+    '......BBGGGG....',
+    '...RRRR..RRRR...',
+    '.RRRRRRRRRRRRRR.',
+    'RRPPRRRRRRRRRRRR',
+    'RRPRRRRRRRRRRRRR',
+    'RRRRRRRRRRRRRRRR',
+    'RRRRRRRRRRRRRRRR',
+    'RRRRRRRRRRRRRRRR',
+    '.RRRRRRRRRRRRRR.',
+    '..RRRRRRRRRRRR..',
+    '...RRRRRRRRRR...',
+    '....RRRR.RRR....',
+    '................',
+    '................'
+  ]},
+  { n: "Спелый Банан", a: [
+    '........YYYY....',
+    '.........YYYYB..',
+    '.........YYYYBB.',
+    '.........YYYYY..',
+    '........YYYYYY..',
+    '........YYYYYY..',
+    '.......YYYYYYY..',
+    '.......YYYYYYY..',
+    '.....YYYYYYOYY..',
+    'YYYYYYOYYYYYY...',
+    'YYYYYYYYOYYYY...',
+    'YYYYYOYYYYYY....',
+    'YYYYYYYYYYY.....',
+    '.BYYYYYYYY......',
+    '.BB.YYY.........',
+    '................'
+  ]},
+  { n: "Сочный Апельсин", a: [
+    '.......BB.......',
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....OOOOOOOO....',
+    '..OOOOOOOOOOOO..',
+    '.OOYYOOOOOOOOOO.',
+    '.OYOOOOOOOOOOOO.',
+    'OOOOOOOOOOOOYOOO',
+    'OOOOOOYOOOOOOOOO',
+    'OOYOOOOOOOOOOOOO',
+    '.OOOOYOOOOOOOOO.',
+    '.OOOOOOOOOOYOOO.',
+    '..OOOOYOOOOOOO..',
+    '....OOOOOOOO....',
+    '................',
+    '................'
+  ]},
+  { n: "Сладкая Клубника", a: [
+    '......GGGG......',
+    '....GGGGGGGG....',
+    '...GGGGGGGGGG...',
+    '..RRRRRRRRRRRR..',
+    '.RRYRRRRRRYRRRR.',
+    'RRRRRRRRRRRRRRRR',
+    'RRRRRRYRRRRRRRRR',
+    'RRRRRRRRRRYRRRRR',
+    '.RRRRRRRRRRRRRR.',
+    '.RRRYRRRRRRRRRR.',
+    '..RRRRRRRYRRRR..',
+    '...RRRRRRRRRR...',
+    '....RRRRRRRR....',
+    '.....RRRRRR.....',
+    '......RRRR......',
+    '................'
+  ]},
+  { n: "Долька Арбуза", a: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '.RRRRRRRRRRRRRR.',
+    '.RRRRRRRRRRRRRR.',
+    '..RRRRKRRRRKRR..',
+    '..RRRRRRRRRRRR..',
+    '...RRRRKRRKRR...',
+    '...RRRRRRRRRR...',
+    '....WWWWWWWW....',
+    '.....GGGGGG.....',
+    '......GGGG......',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Морковка", a: [
+    '.....GGGGGG.....',
+    '....GWGGGGWG....',
+    '......GGGG......',
+    '......GGGG......',
+    '...OOOOOOOOOO...',
+    '....OOOOOOOO....',
+    '....OOBOOOBO....',
+    '.....OOOOOO.....',
+    '.....OOOOOO.....',
+    '.....OBOOOB.....',
+    '......OOOO......',
+    '......OOOO......',
+    '......BOOO......',
+    '.......OO.......',
+    '.......OO.......',
+    '.......OO.......'
+  ]},
+  { n: "Спелый Помидор", a: [
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '...GGGGGGGGGG...',
+    '...GGGGGGGGGG...',
+    '...RRGRRRRGRR...',
+    '..RRRRRRRRRRRR..',
+    '..RWWRRRRRRRRR..',
+    '.RRWRRRRRRRRRRR.',
+    '.RRRRRRRRRRRRRR.',
+    '.RRRRRRRRRRRRRR.',
+    '..RRRRRRRRRRRR..',
+    '..RRRRRRRRRRRR..',
+    '...RRRRRRRRRR...',
+    '.....RRRRRR.....',
+    '................'
+  ]},
+  { n: "Золотой Ананас", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '.....GWGGWG.....',
+    '...GWGWGGWGWG...',
+    '...GWGWGGWGWG...',
+    '...GWWOYOBWWG...',
+    '.....OYOOOY.....',
+    '....OYOBOYOB....',
+    '....YOOOYOOO....',
+    '...YOBOYOBOYO...',
+    '...OOOYOOOYOO...',
+    '...BOYOBOYOBO...',
+    '....YOOOYOOO....',
+    '....OBOYOBOY....',
+    '.....OYOOOY.....',
+    '......OBOY......'
+  ]},
+  { n: "Кислый Лимон", a: [
+    '................',
+    '............G...',
+    '.........GGGG...',
+    '......YYYGGGG...',
+    '....YYYYYYYY....',
+    '..YYWWYYYYYYYY..',
+    '..YYWYYYYYYYYY..',
+    '.YYYYYYYYYYYYYY.',
+    'YYYYYYYYYYYYYYYY',
+    '.YYYYYYYYYYYYYY.',
+    '..YYYYYYYYYYYY..',
+    '..YYOYYYYOYYYY..',
+    '....YYYYOYYY....',
+    '......YYYY......',
+    '................',
+    '................'
+  ]},
+  { n: "Вишенки", a: [
+    '.........GGGG...',
+    '.......GGGGGGG..',
+    '......GG....GG..',
+    '.....GG......GG.',
+    '....GG........G.',
+    '...GG.........G.',
+    '..RRRR.......GG.',
+    '.RRPPRR.....RRRR',
+    '.RRRRRR....RRPPR',
+    'RRRRRRRR...RRRRR',
+    'RRRRRRRR..RRRRRR',
+    '.RRRRRR...RRRRRR',
+    '..RRRR.....RRRR.',
+    '............RR..',
+    '................',
+    '................'
+  ]},
+  { n: "Спелая Груша", a: [
+    '.......B..G.....',
+    '.......BGGG.....',
+    '.......B........',
+    '.......BG.......',
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '.....GGGGGG.....',
+    '....GGGGGGGG....',
+    '....GGYGGGGG....',
+    '...GGYGGGGGGG...',
+    '...GGYGGGGGGG...',
+    '...GGGGGGGGGG...',
+    '....GGGGGGGG....',
+    '....GGGGGGGG....',
+    '.....GGGGGG.....',
+    '................'
+  ]},
+  { n: "Синий Баклажан", a: [
+    '.......GG.......',
+    '.......GG.......',
+    '....GGGGGGGG....',
+    '...GGGGGGGGGG...',
+    '....GGGGGGGG....',
+    '.....GQQQQG.....',
+    '....MMQQQQQQ....',
+    '....MMQQQQQQ....',
+    '....MMQQQQQQ....',
+    '...QMMQQQQQQQ...',
+    '..QQQQQQQQQQQ...',
+    '..QQQQQQQQQQ....',
+    '...UQQQQQQQ.....',
+    '....UQQQQQ......',
+    '.....UQQQ.......',
+    '................'
+  ]},
+  { n: "Початок Кукурузы", a: [
+    '.......YO.......',
+    '......YOYY......',
+    '.....YOYYOY.....',
+    '.....OYYOYY.....',
+    '.....YYOYYO....G',
+    '.G...YOYYOY...GK',
+    '.KG..OYYOYY..GKK',
+    '.KKG.YYOYYO.GKKK',
+    '.KKGGYOYYOYGGKKK',
+    '..WWGGYYOYGGWWWW',
+    '...WWGYOYYGWWWWW',
+    '....WWGGGGWWWW..',
+    '.....WGGGGWW....',
+    '......GGGG......',
+    '......GGGG......',
+    '................'
+  ]},
+  { n: "Гроздь Винограда", a: [
+    '.......BBGGG....',
+    '.......BBGGG....',
+    '.......BB..G....',
+    '................',
+    '...MQQMQQQMQQ...',
+    '...QQQQQQQQQQ...',
+    '...QQQQQQQQQQ...',
+    '.MQQMQQQMQQQMQQ.',
+    '.QQQQQQQQQQQQQQ.',
+    '.QQQQQQQQQQQQQQ.',
+    '...MQQMQQQMQQ...',
+    '...QQQQQQQQQQ...',
+    '...QQQQQQQQQQ...',
+    '......MQQQ......',
+    '......QQQQ......',
+    '......QQQQ......'
+  ]},
+  { n: "Оранжевая Тыква", a: [
+    '................',
+    '.........G......',
+    '.......GGG......',
+    '.......GG.......',
+    '.....OBGGBO.....',
+    '...OOOBOOBOOO...',
+    '..OOOOBOOBOOOO..',
+    '.OOOOOBOOBOOOOO.',
+    '.OOOOOBOOBOOOOO.',
+    'OOOOOOBOOBOOOOOO',
+    '.OOOOOBOOBOOOOO.',
+    '.OOOOOBOOBOOOOO.',
+    '..OOOOBOOBOOOO..',
+    '...OOOBOOBOOO...',
+    '.....OBOOBO.....',
+    '................'
+  ]},
+  { n: "Зелёный Огурец", a: [
+    '...........GG...',
+    '..........GGGG..',
+    '.........GGGGGG.',
+    '........GGGGGGGG',
+    '.......GGYGGGGGG',
+    '......GGGGGGGGGG',
+    '.....GGGGYGGGGG.',
+    '....GGGGGGGGGG..',
+    '...GGYGGGGGGG...',
+    '..GGGGGGGGGG....',
+    '.GGGGYGGGGG.....',
+    '.GGGGGGGGG......',
+    '.GGGGGGGG.......',
+    '..GGGGGG........',
+    '...GGGG.........',
+    '................'
+  ]},
+  { n: "Острый Перец Чили", a: [
+    '............GG..',
+    '...........GGGG.',
+    '..........GGGG..',
+    '.........RRRR...',
+    '........RRRRRR..',
+    '.......RRPRRRR..',
+    '......RRRRRRRR..',
+    '.....RRRRRRRR...',
+    '....RRRRRRRR....',
+    '...RRRRRRRR.....',
+    '..RRRRRRR.......',
+    '.RRRRRR.........',
+    '.RRRR...........',
+    'RR..............',
+    '................',
+    '................'
+  ]},
+  { n: "Сочный Персик", a: [
+    '.......BB.......',
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....OOORROOO....',
+    '..OOOOORROOOOO..',
+    '.OOWOOORROOOOOO.',
+    '.OWOOOORROOOOOO.',
+    'OOOOOOORROOOOOOO',
+    'OOOOOOORROOOOOOO',
+    'OOOOOOORROOOOOOO',
+    '.OOOOOORROOOOOO.',
+    '.OOOOOORROOOOOO.',
+    '..OOOOORROOOOO..',
+    '....OOORROOO....',
+    '......ORRO......',
+    '................'
+  ]},
+  { n: "Зелёный Киви", a: [
+    '................',
+    '....BBBBBBBB....',
+    '..BBBBGGGGGBBB..',
+    '.BBBGGGGGGGGGBB.',
+    '.BBGGGGWWWWGGBB.',
+    'BBGGGGWWKKWWGGGB',
+    'BBGGGWWKKKKWWGGB',
+    'BBGGGWWKKKKWWGGB',
+    'BBGGGWWKKKKWWGGB',
+    'BBGGGGWWKKWWGGGB',
+    '.BBGGGGWWWWGGBB.',
+    '.BBBGGGGGGGGGBB.',
+    '..BBBBGGGGGBBB..',
+    '....BBBBBBBB....',
+    '................',
+    '................'
+  ]},
+  { n: "Спелая Слива", a: [
+    '.......BB.......',
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....QQQQQQQQ....',
+    '..QQMMQQQQQQQQ..',
+    '.QQMMQQQQQQQQQQ.',
+    '.QMMQQQQQQQQQQQ.',
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    '.QQQQQQQQQQQQQQ.',
+    '.QQQQQQQQQQQQQQ.',
+    '..QQQQQQQQQQQQ..',
+    '....QQQQQQQQ....',
+    '......QQQQ......',
+    '................'
+  ]},
+  { n: "Свежая Редиска", a: [
+    '.....GG..GG.....',
+    '....GGGGGGGG....',
+    '.....GGGGGG.....',
+    '......GGGG......',
+    '....PPPPPPPP....',
+    '..PPPPPPPPPPPP..',
+    '.PPWWPPPPPPPPPP.',
+    '.PWPPPPPPPPPPPP.',
+    'PPPPPPPPPPPPPPPP',
+    '.PPPPPPPPPPPPPP.',
+    '..WWWWWWWWWWWW..',
+    '...WWWWWWWWWW...',
+    '.....WWWWWW.....',
+    '.......WW.......',
+    '.......W........',
+    '................'
+  ]},
+  { n: "Брокколи", a: [
+    '................',
+    '....GGGGGGGG....',
+    '..GGGGGGGGGGGG..',
+    '.GGGGYGGGGYGGGG.',
+    '.GGGGGGGGGGGGGG.',
+    'GGGGYGGGGGGYGGGG',
+    'GGGGGGGGGGGGGGGG',
+    '.GGGGGGGGGGGGGG.',
+    '..GGGGGGGGGGGG..',
+    '.....GGGGGG.....',
+    '.....GYYYYG.....',
+    '.....GYYYYG.....',
+    '.....GYYYYG.....',
+    '......YYYY......',
+    '................',
+    '................'
+  ]},
+  { n: "Головка Чеснока", a: [
+    '.......MM.......',
+    '.......WW.......',
+    '......WWWW......',
+    '.....WWWWWW.....',
+    '....WWMWWMWW....',
+    '...WWWMWWMWWW...',
+    '..WWWWMWWMWWWW..',
+    '..WWWWMWWMWWWW..',
+    '..WWWWMWWMWWWW..',
+    '..WWWWMWWMWWWW..',
+    '...WWWMWWMWWW...',
+    '....WWWWWWWW....',
+    '.....BBBBBB.....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Репчатый Лук", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '......OOOO......',
+    '.....OOOOOO.....',
+    '....OOBOOBOO....',
+    '...OOOBOOBOOO...',
+    '..OOOOBOOBOOOO..',
+    '..OOOOBOOBOOOO..',
+    '..OOOOBOOBOOOO..',
+    '..OOOOBOOBOOOO..',
+    '...OOOBOOBOOO...',
+    '....OOOOOOOO....',
+    '.....BBBBBB.....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Сладкая Малина", a: [
+    '......GGGG......',
+    '....GGGGGGGG....',
+    '.....PPPPPP.....',
+    '....PPRRRPPP....',
+    '...PPRRRRRPPP...',
+    '..PPRRRRRRRPPP..',
+    '..PRRRRRRRRRPP..',
+    '..PPRRRRRRRPPP..',
+    '..PRRRRRRRRRPP..',
+    '...PPRRRRRPPP...',
+    '...PRRRRRRRPP...',
+    '....PPRRRPPP....',
+    '.....PPPPPP.....',
+    '......PPPP......',
+    '................',
+    '................'
+  ]},
+  { n: "Черника", a: [
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....UUUUUUUU....',
+    '..UULLUUUUUUUU..',
+    '.UULLUUUUUUUUUU.',
+    '.ULLUUUUUUUUUUU.',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    'UUUUUUUUUUUUUUUU',
+    '.UUUUUUUUUUUUUU.',
+    '.UUUUUUUUUUUUUU.',
+    '..UUUUUUUUUUUU..',
+    '....UUUUUUUU....',
+    '................',
+    '................'
+  ]},
+  { n: "Половинка Авокадо", a: [
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....GGYYYYGG....',
+    '....GGYYYYGG....',
+    '...GGYYYYYYGG...',
+    '...GGYYYYYYGG...',
+    '..GGYYYYYYYYGG..',
+    '..GGYYBBBBYYGG..',
+    '..GGYBBOBBYGGB..',
+    '..GGYBBBBBYGGB..',
+    '..GGYYBBBBYYGG..',
+    '...GGYYYYYYGG...',
+    '....GGGGGGGG....',
+    '.....GGGGGG.....',
+    '................',
+    '................'
+  ]},
+  { n: "Тропический Кокос", a: [
+    '................',
+    '....BBBBBBBB....',
+    '..BBBBBBBBBBBB..',
+    '.BBBBWWWWWWBBBB.',
+    '.BBBWWWWWWWWBBB.',
+    'BBBWWWLLLLWWWBBB',
+    'BBBWWLLLLLLWWBBB',
+    'BBBWWLLLLLLWWBBB',
+    'BBBWWWLLLLWWWBBB',
+    '.BBBWWWWWWWWBBB.',
+    '.BBBBWWWWWWBBBB.',
+    '..BBBBBBBBBBBB..',
+    '....BBBBBBBB....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Клубень Картофеля", a: [
+    '................',
+    '................',
+    '....BBBBBBBB....',
+    '..BBBBOOOOOOBB..',
+    '.BBBBOOOOOOOOBB.',
+    '.BBBOOBOOOOOOBB.',
+    'BBBBOOOOOOBOOOBB',
+    'BBBOOOOOOOOBOOBB',
+    'BBBBOOBOOOOOOOBB',
+    '.BBBOOOOOOOOBBB.',
+    '.BBBBOOOOBOOBBB.',
+    '..BBBBBBBBBBBB..',
+    '....BBBBBBBB....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Кочан Капусты", a: [
+    '................',
+    '....GGGGGGGG....',
+    '..GGGGGGGGGGGG..',
+    '.GGWWGGGGGGWWGG.',
+    '.GGWGGGGGGGGWGG.',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGWWWWGGGGGG',
+    'GGGGGWGGGGWGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    '.GGWGGGGGGGGWGG.',
+    '.GGWWGGGGGGWWGG.',
+    '..GGGGGGGGGGGG..',
+    '....GGGGGGGG....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Жёлтый Болгарский Перец", a: [
+    '.......GG.......',
+    '.......GG.......',
+    '.....GGGGGG.....',
+    '...YYYYYYYYYY...',
+    '..YYYYOYYOYYYY..',
+    '.YYYYYOYYOYYYYY.',
+    '.YYYYYOYYOYYYYY.',
+    '.YYYYYOYYOYYYYY.',
+    '.YYYYYOYYOYYYYY.',
+    '.YYYYYOYYOYYYYY.',
+    '..YYYYOYYOYYYY..',
+    '..YYYYOYYOYYYY..',
+    '...YYYYYYYYYY...',
+    '....YYY..YYY....',
+    '................',
+    '................'
+  ]},
+  { n: "Спелый Гранат", a: [
+    '.....RR..RR.....',
+    '......RRRR......',
+    '....RRRRRRRR....',
+    '..RRRRRRRRRRRR..',
+    '.RRRRRRRRRRRRRR.',
+    '.RRRWWWWWWWWWRR.',
+    'RRRWWPPPPPPPWWRR',
+    'RRRWWPPPRPPPWWRR',
+    'RRRWWPPPPPPPWWRR',
+    '.RRRWWWWWWWWWRR.',
+    '.RRRRRRRRRRRRRR.',
+    '..RRRRRRRRRRRR..',
+    '....RRRRRRRR....',
+    '......RRRR......',
+    '................',
+    '................'
+  ]},
+  { n: "Лесной Гриб Боровик", a: [
+    '................',
+    '.....BBBBBB.....',
+    '...BBBBBBBBBB...',
+    '..BBBBOOBBBBBB..',
+    '.BBBBBBBBBBBBBB.',
+    'BBBBBBBBBBBBBBBB',
+    'BBBBBBBBBBBBBBBB',
+    '.BBBBBBBBBBBBBB.',
+    '....WWWWWWWW....',
+    '....WWWWWWWW....',
+    '....WWWWWWWW....',
+    '....WWWWWWWW....',
+    '.....WWWWWW.....',
+    '......WWWW......',
+    '................',
+    '................'
+  ]},
+  { n: "Спелое Манго", a: [
+    '.......BB.......',
+    '......GGGG......',
+    '.....GGGGGG.....',
+    '....RRRRRRRR....',
+    '...RRRRRRRRRR...',
+    '..RRRRROOOOOOO..',
+    '..RRRROOOOOOOO..',
+    '..RRROOOOOOYYY..',
+    '...ROOOOOYYYY...',
+    '...OOOOYYYYYY...',
+    '....OYYYYYYY....',
+    '.....YYYYYY.....',
+    '......YYYY......',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Зелёное Яблоко", a: [
+    '.......BB.......',
+    '.......BBGGG....',
+    '......BBGGGG....',
+    '...GGGG..GGGG...',
+    '.GGGGGGGGGGGGGG.',
+    'GGWWGGGGGGGGGGGG',
+    'GGWGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    '.GGGGGGGGGGGGGG.',
+    '..GGGGGGGGGGGG..',
+    '...GGGGGGGGGG...',
+    '....GGGG.GGG....',
+    '................',
+    '................'
+  ]},
+  { n: "Сладкая Черешня", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '.....GG..GG.....',
+    '....GG....GG....',
+    '...GG......GG...',
+    '..QQQQ....QQQQ..',
+    '.QQPPQQ..QQPPQQ.',
+    'QQQQQQQQQQQQQQQQ',
+    'QQQQQQQQQQQQQQQQ',
+    '.QQQQQQ..QQQQQQ.',
+    '..QQQQ....QQQQ..',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Зелёный Горошек", a: [
+    '............GG..',
+    '...........GGG..',
+    '..........GGG...',
+    '.........GGGG...',
+    '........GGYYG...',
+    '.......GGYYYYG..',
+    '......GGYYGGYYG.',
+    '.....GGYYYYGGGG.',
+    '....GGYYGGYYGG..',
+    '...GGYYYYGGGG...',
+    '..GGYYGGYYGG....',
+    '.GGYYYYGGGG.....',
+    '.GGYYGGGG.......',
+    'GGGGGG..........',
+    'GGG.............',
+    '................'
+  ]},
+  { n: "Сладкая Дыня", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '....YYYYYYYY....',
+    '..YYYYOYYOYYYY..',
+    '.YYYYOYYYYOYYYY.',
+    '.YYYOYYYYYYOYYY.',
+    'YYYYOYYYYYYOYYYY',
+    'YYYYOYYYYYYOYYYY',
+    'YYYYOYYYYYYOYYYY',
+    '.YYYOYYYYYYOYYY.',
+    '.YYYYOYYYYOYYYY.',
+    '..YYYYOYYOYYYY..',
+    '....YYYYYYYY....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Полосатый Кабачок", a: [
+    '...........BB...',
+    '..........GGGG..',
+    '.........GGGGGG.',
+    '........GGGGGGGG',
+    '.......GGYYYYGGG',
+    '......GGGGGGGGGG',
+    '.....GGYYYYGGGG.',
+    '....GGGGGGGGGG..',
+    '...GGYYYYGGGG...',
+    '..GGGGGGGGGG....',
+    '.GGYYYYGGGG.....',
+    '.GGGGGGGGG......',
+    '.GGGGGGGG.......',
+    '..GGGGGG........',
+    '...GGGG.........',
+    '................'
+  ]},
+  { n: "Красная Свёкла", a: [
+    '....GG..GG..GG..',
+    '...GGGGGGGGGGGG.',
+    '....GGGGGGGGGG..',
+    '.....RRRRRRRR...',
+    '...RRRRRRRRRRRR.',
+    '..RRPPRRRRRRRRRR',
+    '..RPRRRRRRRRRRRR',
+    '..RRRRRRRRRRRRRR',
+    '...RRRRRRRRRRRR.',
+    '....RRRRRRRRRR..',
+    '.....RRRRRRRR...',
+    '......RRRRRR....',
+    '.......RRRR.....',
+    '........RR......',
+    '........R.......',
+    '................'
+  ]},
+  { n: "Летняя Земляника", a: [
+    '......GGGG......',
+    '....GGGGGGGG....',
+    '.....RRRRRR.....',
+    '....RRYRRYRR....',
+    '...RRRRRRRRRR...',
+    '..RRRRRRRRRRRR..',
+    '..RRYRRYRRYRRR..',
+    '...RRRRRRRRRR...',
+    '....RRRRRRRR....',
+    '.....RRYRRR.....',
+    '......RRRR......',
+    '.......RR.......',
+    '................',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Сочный Грейпфрут", a: [
+    '................',
+    '....OOOOOOOO....',
+    '..OOOOWWWWOOOO..',
+    '.OOOWWPPPPWWOOO.',
+    '.OOWWPPWWPPWWOO.',
+    'OOWWPPWPPWPPWWOO',
+    'OOWWPPPPPPPPWWOO',
+    'OOWWPPPPPPPPWWOO',
+    'OOWWPPWPPWPPWWOO',
+    '.OOWWPPWWPPWWOO.',
+    '.OOOWWPPPPWWOOO.',
+    '..OOOOWWWWOOOO..',
+    '....OOOOOOOO....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Спелая Папайя", a: [
+    '......GGGG......',
+    '.....OOOOOO.....',
+    '....OOOOOOOO....',
+    '...OOORRRROOO...',
+    '..OOORRRRRROOO..',
+    '..OORRRKKRRROO..',
+    '..OORRKKKKRROO..',
+    '..OORRKKKKRROO..',
+    '..OORRRKKRRROO..',
+    '..OOORRRRRROOO..',
+    '...OOORRRROOO...',
+    '....OOOOOOOO....',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Розовый Инжир", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '.....QQQQQQ.....',
+    '....QQQQQQQQ....',
+    '...QQPPPPPPQQ...',
+    '..QQPPPPPPPPQQ..',
+    '.QQPPPYPPYPPPQQ.',
+    '.QQPPPPPPPPPPQQ.',
+    '.QQPPPYPPYPPPQQ.',
+    '..QQPPPPPPPPQQ..',
+    '...QQPPPPPPQQ...',
+    '....QQQQQQQQ....',
+    '.....QQQQQQ.....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Ежевика", a: [
+    '......GGGG......',
+    '....GGGGGGGG....',
+    '.....KKKKKK.....',
+    '....KKUUUUKK....',
+    '...KKUUUUUUKK...',
+    '..KKUUUUUUUUKK..',
+    '..KUUUUUUUUUUK..',
+    '..KKUUUUUUUUKK..',
+    '..KUUUUUUUUUUK..',
+    '...KKUUUUUUKK...',
+    '...KUUUUUUUUK...',
+    '....KKUUUUKK....',
+    '.....KKKKKK.....',
+    '......KKKK......',
+    '................',
+    '................'
+  ]},
+  { n: "Оранжевый Абрикос", a: [
+    '.......BB.......',
+    '......GGGG......',
+    '.....OOOOOO.....',
+    '...OOOOOOOOOO...',
+    '..OOWWOOOOOOOO..',
+    '.OOWOOOOOOOOOOO.',
+    '.OOOOOOOOOOOOOO.',
+    '.OOOOOOOOOOOOOO.',
+    '.OOOOOOOOOOOOOO.',
+    '..OOOOOOOOOOOO..',
+    '...OOOOOOOOOO...',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Красная Смородина", a: [
+    '.......GG.......',
+    '......GGGG......',
+    '.....GG..GG.....',
+    '....GG....GG....',
+    '...RRRR..RRRR...',
+    '..RRPPRRRRPRRR..',
+    '..RRRRRRRRRRRR..',
+    '...RRRR..RRRR...',
+    '.....GG..GG.....',
+    '....RRRR..RRRR..',
+    '...RRPPRRRRPRRR.',
+    '...RRRRRRRRRRRR.',
+    '....RRRR..RRRR..',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Сладкая Хурма", a: [
+    '.....GGGGGG.....',
+    '....GGGGGGGG....',
+    '......GGGG......',
+    '...OOOOOOOOOO...',
+    '..OOOOOOOOOOOO..',
+    '.OOWWOOOOOOOOOO.',
+    '.OWOOOOOOOOOOOO.',
+    'OOOOOOOOOOOOOOOO',
+    'OOOOOOOOOOOOOOOO',
+    '.OOOOOOOOOOOOOO.',
+    '..OOOOOOOOOOOO..',
+    '...OOOOOOOOOO...',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................'
+  ]},
+  { n: "Салатный Лист", a: [
+    '......GGGG......',
+    '....GGGGGGGG....',
+    '...GGYYYYYYGG...',
+    '..GGYYYYYYYYGG..',
+    '.GGYYGGGGGGYYGG.',
+    '.GGYGGGGGGGGYGG.',
+    '.GGYGGGGGGGGYGG.',
+    '..GGYGGGGGGYGG..',
+    '..GGYGGGGGGYGG..',
+    '...GGYGGGGYGG...',
+    '....GGYYYYGG....',
+    '.....GGYYGG.....',
+    '......GGGG......',
+    '......GGGG......',
+    '................',
+    '................'
+  ]},
+  { n: "Фруктовая Корзина", a: [
+    '......YYYY......',
+    '....RRYYYYGG....',
+    '..RRRRYYYYGGGG..',
+    '.RRRRRYYYYGGGGG.',
+    'BBBBBBBBBBBBBBBB',
+    'BBOOBBOOBBOOBBOB',
+    'BBBBBBBBBBBBBBBB',
+    '.BBOOBBOOBBOOBB.',
+    '.BBBBBBBBBBBBBB.',
+    '..BBOOBBOOBBOB..',
+    '..BBBBBBBBBBBB..',
+    '...BBBBBBBBBB...',
+    '....BBBBBBBB....',
+    '................',
+    '................',
+    '................'
+  ]}
+];
+
+// Режим просмотра: все уровни открыты (поставьте false, чтобы вернуть обычную прогрессию)
+const UNLOCK_ALL = false;
+if (UNLOCK_ALL) {
+  unlClassic = CLASSIC_LEVELS.length - 1;
+  unlFruits = FRUIT_VEG_LEVELS.length - 1;
 }
 
 let lvl = 0, scene = 'menu', cam = 0;
@@ -864,8 +3804,10 @@ function showRewardedAd(isExtraSlot = true) {
 }
 
 function init() {
-  grid = LEVELS[lvl].a.map(r => [...r].map(ch => ch === '.' ? null : ch));
-  const R2 = rng(lvl * 31 + 5);
+  const activeLvls = getActiveLevels();
+  if (lvl >= activeLvls.length) lvl = 0;
+  grid = activeLvls[lvl].a.map(r => [...r].map(ch => ch === '.' ? null : ch));
+  const R2 = rng((currentPack === 'fruits' ? 777 : 0) + lvl * 31 + 5);
   const cnt = {};
   const totalPixels = grid.flat().filter(Boolean).length;
   grid.flat().forEach(c => c && (cnt[c] = (cnt[c] || 0) + 1));
@@ -1106,7 +4048,7 @@ function rebuildMenuBgCache() {
   menuBgDirty = false;
 }
 
-function rebuildPreviewCache(levelIndex) {
+function rebuildPreviewCache(levelIndex, packName) {
   if (!previewCanvas) {
     previewCanvas = document.createElement('canvas');
     previewCanvas.width = 48;
@@ -1117,7 +4059,9 @@ function rebuildPreviewCache(levelIndex) {
   pctx.fillStyle = '#181047';
   pctx.fillRect(0, 0, 48, 48);
 
-  const art = LEVELS[levelIndex].a;
+  const list = packName === 'fruits' ? FRUIT_VEG_LEVELS : CLASSIC_LEVELS;
+  const safeIdx = Math.min(list.length - 1, Math.max(0, levelIndex));
+  const art = list[safeIdx].a;
   const cell = 3;
   for (let r = 0; r < N; r++) {
     for (let c = 0; c < N; c++) {
@@ -1130,7 +4074,8 @@ function rebuildPreviewCache(levelIndex) {
       pctx.fillRect(c * cell, r * cell, cell, 1);
     }
   }
-  previewLvlIdx = levelIndex;
+  previewLvlIdx = safeIdx;
+  previewPack = packName;
 }
 
 function drawBackdrop(T, bright) {
@@ -1216,6 +4161,7 @@ function drawShooter(cx, cy, sh, dir, dim) {
 
 function draw() {
   const T = performance.now() / 1000;
+  const activeLvls = getActiveLevels();
   x.save();
   x.setTransform(1, 0, 0, 1, 0, 0);
   x.clearRect(0, 0, cv.width, cv.height);
@@ -1228,11 +4174,12 @@ function draw() {
   drawBackdrop(T, true);
 
   // Верхняя строка: уровень слева, стильный бейдж «Осталось» по центру, монеты и настройки справа
-  x.font = "800 11px 'Baloo 2','Trebuchet MS',sans-serif";
+  x.font = "800 10.5px 'Baloo 2','Trebuchet MS',sans-serif";
   x.textAlign = 'left';
   x.textBaseline = 'middle';
   x.fillStyle = '#e5dcff';
-  x.fillText('‹ Ур.' + (lvl + 1) + ' ' + LEVELS[lvl].n, 8, 13);
+  const packPrefix = currentPack === 'fruits' ? '🍎 ' : '';
+  x.fillText('‹ ' + packPrefix + 'Ур.' + (lvl + 1) + ' ' + activeLvls[lvl].n, 8, 13);
 
   // Красивый объёмный бейдж «Осталось» по центру с отступом от конвейера
   const remW = 94;
@@ -1609,25 +4556,27 @@ function drawSettings() {
   }
 }
 
-const TOT = LEVELS.length;
 function getMenuRoadBounds() {
   const shiftY = getContentShiftY();
   const cardTop = 44;
-  const cardBottom = 114;
-  const playBtnY = 472 + shiftY;
+  const cardBottom = 112;
+  const packBtnY = 432 + shiftY;
+  const packBtnH = 38;
+  const playBtnY = 482 + shiftY;
+  const playBtnH = 54;
   const roadTop = cardBottom + 8;
-  const roadBottom = playBtnY - 26;
+  const roadBottom = packBtnY - 12;
   const centerY = Math.round((roadTop + roadBottom) * 0.52);
-  return { cardTop, cardBottom, roadTop, roadBottom, centerY, playBtnY };
+  return { cardTop, cardBottom, roadTop, roadBottom, centerY, packBtnY, packBtnH, playBtnY, playBtnH };
 }
 
 function sy(i) {
   const b = getMenuRoadBounds();
-  return b.centerY - (i - cam) * 92;
+  return b.centerY - (i - cam) * 86;
 }
 
-function node(cx, cy, n, sel, locked) {
-  const r = sel ? 34 : 29;
+function node(cx, cy, n, sel, locked, isFruitMode) {
+  const r = sel ? 32 : 27;
   if (sel) {
     x.strokeStyle = '#fff066';
     x.lineWidth = 3.5;
@@ -1640,7 +4589,7 @@ function node(cx, cy, n, sel, locked) {
   x.arc(cx, cy + 3, r + 1, 0, 7);
   x.fill();
 
-  const palKey = locked ? 'M' : (sel ? 'L' : 'U');
+  const palKey = locked ? 'M' : (sel ? (isFruitMode ? 'O' : 'L') : (isFruitMode ? 'R' : 'U'));
   glossyRich(cx - r, cy - r, r * 2, r * 2, r, palKey);
 
   if (locked) {
@@ -1650,13 +4599,27 @@ function node(cx, cy, n, sel, locked) {
     x.textBaseline = 'middle';
     x.fillText('🔒', cx, cy + 1);
   } else {
-    label(n, cx, cy + 1, sel ? 28 : 23, '#fff');
+    label(n, cx, cy + 1, sel ? 26 : 21, '#fff');
   }
+}
+
+function switchPack(targetPack) {
+  if (currentPack === targetPack) return;
+  currentPack = targetPack;
+  lvl = 0;
+  cam = 0;
+  previewLvlIdx = -1;
+  snd(620, .14, 'triangle', .08, 920);
 }
 
 function drawMenu() {
   const T = performance.now() / 1000;
+  const activeLvls = getActiveLevels();
+  const tot = activeLvls.length;
+  const curUnl = getActiveUnl();
+  if (lvl >= tot) lvl = 0;
   cam += (lvl - cam) * .16;
+
   x.save();
   x.setTransform(1, 0, 0, 1, 0, 0);
   x.clearRect(0, 0, cv.width, cv.height);
@@ -1684,34 +4647,35 @@ function drawMenu() {
   x.fillText('⚙️', 332, 22);
 
   // Карточка выбранного уровня с кэшированным превью
-  if (previewLvlIdx !== lvl || !previewCanvas) {
-    rebuildPreviewCache(lvl);
+  if (previewLvlIdx !== lvl || previewPack !== currentPack || !previewCanvas) {
+    rebuildPreviewCache(lvl, currentPack);
   }
-  rr(16, b.cardTop, 328, 66, 16, '#1a1152');
-  x.strokeStyle = '#6f55e8';
+  rr(16, b.cardTop, 328, 64, 16, currentPack === 'fruits' ? '#2c154a' : '#1a1152');
+  x.strokeStyle = currentPack === 'fruits' ? '#ff944d' : '#6f55e8';
   x.lineWidth = 2;
   x.beginPath();
-  x.roundRect(16, b.cardTop, 328, 66, 16);
+  x.roundRect(16, b.cardTop, 328, 64, 16);
   x.stroke();
 
-  x.drawImage(previewCanvas, 26, b.cardTop + 9);
-  x.strokeStyle = '#a892ff';
+  x.drawImage(previewCanvas, 26, b.cardTop + 8);
+  x.strokeStyle = currentPack === 'fruits' ? '#ffc266' : '#a892ff';
   x.lineWidth = 1.5;
-  x.strokeRect(26, b.cardTop + 9, 48, 48);
+  x.strokeRect(26, b.cardTop + 8, 48, 48);
 
   x.textAlign = 'left';
   x.textBaseline = 'middle';
-  x.font = "800 11px 'Baloo 2','Trebuchet MS',sans-serif";
-  x.fillStyle = '#9ee7ff';
-  x.fillText('УРОВЕНЬ ' + (lvl + 1) + ' / ' + TOT, 86, b.cardTop + 18);
+  x.font = "800 10.5px 'Baloo 2','Trebuchet MS',sans-serif";
+  x.fillStyle = currentPack === 'fruits' ? '#ffd180' : '#9ee7ff';
+  const packLabel = currentPack === 'fruits' ? '🍎 ФРУКТЫ И ОВОЩИ' : '🎮 КЛАССИКА';
+  x.fillText(packLabel + ' • УРОВЕНЬ ' + (lvl + 1) + ' / ' + tot, 86, b.cardTop + 17);
 
-  x.font = "800 18px 'Baloo 2','Trebuchet MS',sans-serif";
+  x.font = "800 17px 'Baloo 2','Trebuchet MS',sans-serif";
   x.fillStyle = '#fff';
-  x.fillText(LEVELS[lvl].n, 86, b.cardTop + 36);
+  x.fillText(activeLvls[lvl].n, 86, b.cardTop + 35);
 
-  x.font = "700 12px 'Baloo 2','Trebuchet MS',sans-serif";
-  x.fillStyle = lvl <= unl ? '#7aff96' : '#ffb4c4';
-  x.fillText(lvl <= unl ? '✓ Доступен для игры' : '🔒 Откройте предыдущие уровни', 86, b.cardTop + 54);
+  x.font = "700 11.5px 'Baloo 2','Trebuchet MS',sans-serif";
+  x.fillStyle = lvl <= curUnl ? '#7aff96' : '#ffb4c4';
+  x.fillText(lvl <= curUnl ? '✓ Доступен для игры' : '🔒 Откройте предыдущие уровни', 86, b.cardTop + 52);
 
   // Трасса уровней (только видимый диапазон)
   x.save();
@@ -1720,7 +4684,7 @@ function drawMenu() {
   x.clip();
 
   const minIdx = Math.max(0, Math.floor(cam) - 5);
-  const maxIdx = Math.min(TOT - 1, Math.ceil(cam) + 5);
+  const maxIdx = Math.min(tot - 1, Math.ceil(cam) + 5);
 
   for (let i = minIdx; i < maxIdx; i++) {
     const y1 = sy(i);
@@ -1728,7 +4692,7 @@ function drawMenu() {
     const topSeg = Math.min(y1, y2);
     const hSeg = Math.abs(y2 - y1);
     rr(175, topSeg, 10, hSeg, 4, '#241566');
-    rr(177, topSeg, 6, hSeg, 3, i < unl ? '#74e02b' : '#9c8ce0');
+    rr(177, topSeg, 6, hSeg, 3, i < curUnl ? '#74e02b' : '#9c8ce0');
   }
 
   for (let i = minIdx; i <= maxIdx; i++) {
@@ -1737,24 +4701,41 @@ function drawMenu() {
     if (i > minIdx) {
       const prevY = sy(i - 1);
       const prevX = 180 + Math.round(Math.sin((i - 1) * 0.9) * 26);
-      x.strokeStyle = i <= unl ? '#74e02b' : '#7b6bc4';
+      x.strokeStyle = i <= curUnl ? '#74e02b' : '#7b6bc4';
       x.lineWidth = 6;
       x.beginPath();
       x.moveTo(prevX, prevY);
       x.lineTo(xPos, y);
       x.stroke();
     }
-    node(xPos, y, i + 1, i === lvl, i > unl);
+    node(xPos, y, i + 1, i === lvl, i > curUnl, currentPack === 'fruits');
   }
   x.restore();
 
+  // Дополнительная кнопка выбора пакета «Фрукты и овощи (50 новых)»
+  const isFruits = currentPack === 'fruits';
+  glossyRich(26, b.packBtnY, 308, b.packBtnH, 14, isFruits ? 'L' : 'O');
+  if (isFruits) {
+    label('🎮 ВЕРНУТЬСЯ В КЛАССИКУ (150 УР.)', 180, b.packBtnY + b.packBtnH / 2, 13.5, '#fff');
+  } else {
+    label('🍎🥕 НОВЫЕ: ФРУКТЫ И ОВОЩИ (50)', 180, b.packBtnY + b.packBtnH / 2, 13.5, '#fff');
+    // Бейдж NEW справа
+    rr(292, b.packBtnY - 7, 38, 16, 8, '#ff2020');
+    x.strokeStyle = '#fff';
+    x.lineWidth = 1.2;
+    x.beginPath();
+    x.roundRect(292, b.packBtnY - 7, 38, 16, 8);
+    x.stroke();
+    label('NEW', 311, b.packBtnY + 1, 9.5, '#fff066');
+  }
+
   // Большая кнопка «ИГРАТЬ»
-  glossyRich(60, b.playBtnY, 240, 56, 20, lvl <= unl ? 'G' : 'M');
-  label(lvl <= unl ? 'ИГРАТЬ' : 'ЗАКРЫТО', 180, b.playBtnY + 28, 30, '#fff');
-  if (lvl <= unl) {
-    x.font = '34px sans-serif';
+  glossyRich(60, b.playBtnY, 240, b.playBtnH, 18, lvl <= curUnl ? 'G' : 'M');
+  label(lvl <= curUnl ? 'ИГРАТЬ' : 'ЗАКРЫТО', 180, b.playBtnY + b.playBtnH / 2, 28, '#fff');
+  if (lvl <= curUnl) {
+    x.font = '32px sans-serif';
     x.textAlign = 'center';
-    x.fillText('👆', 252, b.playBtnY + 46 + Math.round(Math.sin(T * 4) * 3));
+    x.fillText('👆', 252, b.playBtnY + b.playBtnH - 8 + Math.round(Math.sin(T * 4) * 3));
   }
 
   x.restore();
@@ -1763,8 +4744,19 @@ function drawMenu() {
 
 function menuTap(px, py) {
   const b = getMenuRoadBounds();
-  if (px > 60 && px < 300 && py > b.playBtnY && py < b.playBtnY + 56) {
-    if (lvl <= unl) {
+  const activeLvls = getActiveLevels();
+  const tot = activeLvls.length;
+  const curUnl = getActiveUnl();
+
+  // Нажатие на кнопку переключения пакета «Фрукты и овощи / Классика»
+  if (px > 26 && px < 334 && py > b.packBtnY && py < b.packBtnY + b.packBtnH) {
+    switchPack(currentPack === 'fruits' ? 'classic' : 'fruits');
+    return;
+  }
+
+  // Нажатие на «ИГРАТЬ»
+  if (px > 60 && px < 300 && py > b.playBtnY && py < b.playBtnY + b.playBtnH) {
+    if (lvl <= curUnl) {
       init();
       scene = 'game';
       snd(300, .18, 'sine', .08, 720);
@@ -1773,13 +4765,14 @@ function menuTap(px, py) {
     }
     return;
   }
+
   if (py < b.roadTop || py > b.roadBottom) return;
   const minIdx = Math.max(0, Math.floor(cam) - 5);
-  const maxIdx = Math.min(TOT - 1, Math.ceil(cam) + 5);
+  const maxIdx = Math.min(tot - 1, Math.ceil(cam) + 5);
   for (let i = minIdx; i <= maxIdx; i++) {
     const xPos = 180 + Math.round(Math.sin(i * 0.9) * 26);
-    if (Math.hypot(px - xPos, py - sy(i)) < 38) {
-      if (i <= unl) {
+    if (Math.hypot(px - xPos, py - sy(i)) < 36) {
+      if (i <= curUnl) {
         lvl = i;
         snd(520, .08, 'triangle', .07);
       } else {
@@ -1828,7 +4821,8 @@ cv.addEventListener('pointerdown', e => {
   }
 
   if (state === 'win') {
-    lvl = (lvl + 1) % LEVELS.length;
+    const activeLvls = getActiveLevels();
+    lvl = (lvl + 1) % activeLvls.length;
     scene = 'menu';
     return;
   }
@@ -1894,7 +4888,8 @@ cv.addEventListener('pointermove', e => {
   const dy = pt.y - dragLastY;
   if (Math.abs(dy) > 3) dragMoved = true;
   dragLastY = pt.y;
-  cam = Math.max(0, Math.min(TOT - 1, cam + dy / 92));
+  const tot = getActiveLevels().length;
+  cam = Math.max(0, Math.min(tot - 1, cam + dy / 86));
 });
 
 cv.addEventListener('pointerup', e => {
@@ -1909,7 +4904,8 @@ cv.addEventListener('pointerup', e => {
 cv.addEventListener('wheel', e => {
   if (scene !== 'menu' || settings) return;
   e.preventDefault();
-  cam = Math.max(0, Math.min(TOT - 1, cam - Math.sign(e.deltaY) * 0.8));
+  const tot = getActiveLevels().length;
+  cam = Math.max(0, Math.min(tot - 1, cam - Math.sign(e.deltaY) * 0.8));
 }, { passive: false });
 
 window.addEventListener('resize', resizeCanvas);

@@ -76,7 +76,7 @@ let viewOffsetY = 0;
 let rewardAdAvailable = true;
 let interstitialAdAvailable = false;
 let lastInterstitialTime = 0;
-const INTERSTITIAL_COOLDOWN_MS = 60000; // Не чаще 1 раза в 60 секунд для соблюдения лимитов и высокого Fill Rate
+const INTERSTITIAL_COOLDOWN_MS = 45000; // Не чаще раза в 45 сек: свой лимит + лимит частоты VK Ads
 
 let vkUserId = 'local_user';
 let vkUserName = 'Вы';
@@ -153,6 +153,8 @@ function showInterstitialAd(onComplete) {
   };
   const now = Date.now();
   if (typeof vkBridge === 'undefined' || !interstitialAdAvailable || (now - lastInterstitialTime) < INTERSTITIAL_COOLDOWN_MS) {
+    // Рекламы нет или рано — не блокируем игру, но заранее готовим следующий ролик
+    if (typeof vkBridge !== 'undefined' && !interstitialAdAvailable) checkInterstitialAd();
     finish();
     return;
   }
@@ -346,6 +348,48 @@ function syncCurrentPlayerToLeaderboard() {
   }
 }
 
+const avatarCache = {};
+function getAvatarImage(url) {
+  if (!url) return null;
+  let a = avatarCache[url];
+  if (!a) {
+    const img = new Image();
+    a = avatarCache[url] = { img, ok: false, fail: false };
+    img.onload = () => { a.ok = true; };
+    img.onerror = () => { a.fail = true; };
+    img.referrerPolicy = 'no-referrer';
+    img.src = url;
+  }
+  return a.ok ? a.img : null;
+}
+
+function drawAvatar(cx, cy, r, item, isMe) {
+  const img = getAvatarImage(item.avatar);
+  x.save();
+  x.beginPath();
+  x.arc(cx, cy, r, 0, Math.PI * 2);
+  x.closePath();
+  if (img) {
+    x.clip();
+    x.imageSmoothingEnabled = true;
+    x.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    x.imageSmoothingEnabled = false;
+  } else {
+    x.fillStyle = '#4b3bb5';
+    x.fill();
+  }
+  x.restore();
+  if (!img) {
+    const nm = (item.name || '?').trim();
+    label(nm ? nm[0].toUpperCase() : '?', cx, cy, 13, '#fff');
+  }
+  x.strokeStyle = isMe ? '#fff066' : 'rgba(255,255,255,0.55)';
+  x.lineWidth = 1.5;
+  x.beginPath();
+  x.arc(cx, cy, r, 0, Math.PI * 2);
+  x.stroke();
+}
+
 function getSortedLeaderboard(tab) {
   const list = [...leaderboardEntries];
   list.sort((a, b) => {
@@ -383,6 +427,20 @@ function refreshLeaderboardFromVK() {
   }
 
   const uniqueIds = [...new Set(numericIds)].slice(0, 20);
+  // Для игроков без аватарки пробуем дозапросить профиль по одному id
+  uniqueIds.filter(id => id !== String(vkUserId)).slice(0, 10).forEach(id => {
+    const t = leaderboardEntries.find(item => String(item.vkId) === id);
+    if (!t || t.avatar) return;
+    vkBridge.send('VKWebAppGetUserInfo', { user_id: Number(id) })
+      .then((u) => {
+        if (u && u.id && String(u.id) === id) {
+          t.avatar = u.photo_100 || u.photo_50 || t.avatar || '';
+          const fn = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+          if (fn) t.name = fn;
+        }
+      })
+      .catch(() => {});
+  });
   vkBridge.send('VKWebAppGetUserInfo', { user_ids: uniqueIds.join(',') })
     .then((data) => {
       const usersList = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : (data && data.id ? [data] : []));
@@ -4560,39 +4618,38 @@ function pos(t) {
   return { x: RT - r, y: BT, s };
 }
 
+const LANES_FWD = Array.from({ length: N }, (_, i) => i);
+const LANES_REV = LANES_FWD.slice().reverse();
+
+// Возвращает true, если выстрел состоялся
 function shoot(sh) {
   const p = pos(sh.t);
-  let hit = null;
+  let hr = -1, hc = -1;
   if (p.s === 0 || p.s === 2) {
     const row = Math.floor((p.y - GY) / CS);
-    if (row < 0 || row >= N) return;
-    const rngArr = p.s === 0 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
-    for (const cc of rngArr) {
-      if (grid[row][cc]) {
-        hit = [row, cc];
-        break;
-      }
+    if (row < 0 || row >= N) return false;
+    const lanes = p.s === 0 ? LANES_FWD : LANES_REV;
+    const line = grid[row];
+    for (let k = 0; k < N; k++) {
+      if (line[lanes[k]]) { hr = row; hc = lanes[k]; break; }
     }
   } else {
     const col = Math.floor((p.x - GX) / CS);
-    if (col < 0 || col >= N) return;
-    const rngArr = p.s === 1 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
-    for (const rr of rngArr) {
-      if (grid[rr][col]) {
-        hit = [rr, col];
-        break;
-      }
+    if (col < 0 || col >= N) return false;
+    const lanes = p.s === 1 ? LANES_FWD : LANES_REV;
+    for (let k = 0; k < N; k++) {
+      if (grid[lanes[k]][col]) { hr = lanes[k]; hc = col; break; }
     }
   }
-  if (!hit || grid[hit[0]][hit[1]] !== sh.c) return;
-  const [r, c] = hit;
-  grid[r][c] = null;
+  if (hr < 0 || grid[hr][hc] !== sh.c) return false;
+  grid[hr][hc] = null;
   left--;
   sh.ammo--;
   sh.cd = FIRE;
   sh.recoil = 1;
-  onHit(sh, r, c);
-  parts.push({ x: p.x, y: p.y, tx: GX + c * CS + CS / 2, ty: GY + r * CS + CS / 2, k: 0, c: PAL[sh.c] });
+  onHit(sh, hr, hc);
+  parts.push({ x: p.x, y: p.y, tx: GX + hc * CS + CS / 2, ty: GY + hr * CS + CS / 2, k: 0, c: PAL[sh.c] });
+  return true;
 }
 
 function hasTargetsForColor(colorCode) {
@@ -4609,27 +4666,30 @@ function canHitColorOnRemainingTrack(sh) {
   const startSide = Math.floor(sh.t / LS) % 4;
   for (let s = startSide; s < 4; s++) {
     if (s === 0 || s === 2) {
+      const lanes = s === 0 ? LANES_FWD : LANES_REV;
       for (let row = 0; row < N; row++) {
         const yRow = GY + row * CS + CS * 0.5;
         const tAtRow = s === 0 ? (BT - yRow) : (2 * LS + (yRow - TP));
         if (tAtRow < sh.t - CS) continue;
-        const rngArr = s === 0 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
-        for (const cc of rngArr) {
-          if (grid[row][cc]) {
-            if (grid[row][cc] === sh.c) return true;
+        const line = grid[row];
+        for (let k = 0; k < N; k++) {
+          const v = line[lanes[k]];
+          if (v) {
+            if (v === sh.c) return true;
             break;
           }
         }
       }
     } else {
+      const lanes = s === 1 ? LANES_FWD : LANES_REV;
       for (let col = 0; col < N; col++) {
         const xCol = GX + col * CS + CS * 0.5;
         const tAtCol = s === 1 ? (LS + (xCol - LF)) : (3 * LS + (RT - xCol));
         if (tAtCol < sh.t - CS) continue;
-        const rngArr = s === 1 ? [...Array(N).keys()] : [...Array(N).keys()].reverse();
-        for (const rr of rngArr) {
-          if (grid[rr][col]) {
-            if (grid[rr][col] === sh.c) return true;
+        for (let k = 0; k < N; k++) {
+          const v = grid[lanes[k]][col];
+          if (v) {
+            if (v === sh.c) return true;
             break;
           }
         }
@@ -4698,12 +4758,14 @@ function update(dt) {
       setupEndlessWave(endlessWave, true);
     } else {
       state = 'win';
+      checkInterstitialAd();
       lastWinCoins = 6 + Math.floor(lvl / 6) * 2;
       winSnd();
       saveProg(lastWinCoins);
     }
   } else if (!belt.length && !queue.some(q => q.length) && !bench.some(Boolean)) {
     state = 'lose';
+    checkInterstitialAd();
     if (gameMode === 'endless') {
       saveProg(0);
     }
@@ -5265,17 +5327,19 @@ function drawLeaderboardModal() {
       x.stroke();
 
       const placeLabel = idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : ('#' + (idx + 1))));
-      label(placeLabel, 54, ry + 16.5, idx < 3 ? 15 : 12, '#fff066');
+      label(placeLabel, 49, ry + 16.5, idx < 3 ? 15 : 12, '#fff066');
+
+      drawAvatar(80, ry + 16.5, 13, item, isMe);
 
       x.textAlign = 'left';
       x.font = "800 12px 'Baloo 2','Trebuchet MS',sans-serif";
       x.fillStyle = isMe ? '#fff066' : '#ffffff';
-      const displayName = (item.name || ('VK #' + item.vkId)).slice(0, 18);
-      x.fillText(displayName, 76, ry + 11.5);
+      const displayName = (item.name || ('VK #' + item.vkId)).slice(0, 15);
+      x.fillText(displayName, 100, ry + 11.5);
 
       x.font = "700 10px 'Baloo 2','Trebuchet MS',sans-serif";
       x.fillStyle = '#9fe3ff';
-      x.fillText('ID: ' + item.vkId, 76, ry + 24.5);
+      x.fillText('ID: ' + item.vkId, 100, ry + 24.5);
 
       const scoreText = leaderboardTab === 'levels'
         ? ((item.levelsPassed || 0) + ' ур.')
@@ -5510,8 +5574,6 @@ function drawMenu() {
   x.stroke();
 
   label('🪙 ' + coins, 48, 22, 12.5, '#ffd84d');
-  glossyRich(84, 10, 26, 24, 7, 'Y');
-  label('🏆', 97, 22.5, 13, '#fff');
   label('Pixel Flows', 194, 22, 19, '#fff066');
   x.font = '16px sans-serif';
   x.textAlign = 'center';
@@ -5584,8 +5646,11 @@ function drawMenu() {
   x.restore();
 
   // Кнопка бесконечного режима на выживание
-  glossyRich(26, b.endlessBtnY, 308, b.endlessBtnH, 12, 'U');
-  label('♾️ БЕСКОНЕЧНЫЙ РЕЖИМ (Рекорд: ' + endlessBest + ')', 180, b.endlessBtnY + b.endlessBtnH / 2, 12, '#fff');
+  glossyRich(26, b.endlessBtnY, 150, b.endlessBtnH, 12, 'P');
+  label('♾️ БЕСКОНЕЧНЫЙ', 101, b.endlessBtnY + b.endlessBtnH / 2, 11.5, '#fff');
+  // Кнопка рейтинга VK
+  glossyRich(184, b.endlessBtnY, 150, b.endlessBtnH, 12, 'L');
+  label('🏆 ТОП VK', 259, b.endlessBtnY + b.endlessBtnH / 2, 12.5, '#fff');
 
   // Кнопка переключения между пакетом «Фрукты и Овощи» и «Классика»
   const isFruits = currentPack === 'fruits';
@@ -5622,8 +5687,8 @@ function menuTap(px, py) {
   const tot = getActiveLevels().length;
   const curUnl = getActiveUnl();
 
-  // Открытие таблицы лидеров по кубку 🏆 в шапке
-  if (px >= 84 && px <= 110 && py >= 10 && py <= 34) {
+  // Кнопка «ТОП VK»
+  if (px > 184 && px < 334 && py > b.endlessBtnY && py < b.endlessBtnY + b.endlessBtnH) {
     leaderboardOpen = true;
     snd(560, .1, 'triangle', .07);
     refreshLeaderboardFromVK();
@@ -5631,7 +5696,7 @@ function menuTap(px, py) {
   }
 
   // Запуск бесконечного режима
-  if (px > 26 && px < 334 && py > b.endlessBtnY && py < b.endlessBtnY + b.endlessBtnH) {
+  if (px > 26 && px < 176 && py > b.endlessBtnY && py < b.endlessBtnY + b.endlessBtnH) {
     gameMode = 'endless';
     init();
     scene = 'game';
@@ -5737,8 +5802,11 @@ cv.addEventListener('pointerdown', e => {
       if (state === 'win') {
         const activeLvls = getActiveLevels();
         lvl = (lvl + 1) % activeLvls.length;
-        init();
-        scene = 'game';
+        // Реклама на экране победы — по нажатию «Дальше» (не подменяет клик)
+        showInterstitialAd(() => {
+          init();
+          scene = 'game';
+        });
       } else {
         showInterstitialAd(() => {
           init();
